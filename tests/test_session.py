@@ -30,11 +30,31 @@ class FakeBridge:
         self.calls: list[tuple] = []
         self.characters: dict[str, dict] = {}
         self.chats: dict[str, dict] = {}
-        self._seq = {"char": 0, "chat": 0, "lore": 0}
+        self.messages: dict[str, list[dict]] = {}
+        self.generate_queue: list[str] = []
+        self._seq = {"char": 0, "chat": 0, "lore": 0, "msg": 0}
 
     def _next_id(self, prefix: str) -> str:
         self._seq[prefix] += 1
         return f"{prefix}_{self._seq[prefix]}"
+
+    def _append_message(
+        self,
+        chat_id: str,
+        role: str,
+        content: str,
+        speaker: str | None = None,
+    ) -> dict:
+        messages = self.messages.setdefault(chat_id, [])
+        message = {
+            "id": self._next_id("msg"),
+            "seq": len(messages) + 1,
+            "role": role,
+            "speaker": speaker or "",
+            "content": content,
+        }
+        messages.append(message)
+        return message
 
     async def buat_karakter(self, payload: dict) -> str:
         char_id = self._next_id("char")
@@ -88,19 +108,61 @@ class FakeBridge:
         title: str,
         user_name: str,
         settings: dict | None = None,
+        include_greetings: bool = True,
     ) -> str:
-        self.calls.append(("buat_chat", char_id, title, user_name, settings))
+        self.calls.append(
+            ("buat_chat", char_id, title, user_name, settings, include_greetings)
+        )
         if char_id not in self.characters:
             raise _404("POST", "/v1/chats")
         chat_id = self._next_id("chat")
         self.chats[chat_id] = {
+            "id": chat_id,
             "character_ids": [char_id],
             "title": title,
             "user_name": user_name,
             "settings": dict(settings or {}),
             "memory": "",
         }
+        self.messages[chat_id] = []
         return chat_id
+
+    async def ambil_chat(self, chat_id: str) -> dict | None:
+        self.calls.append(("ambil_chat", chat_id))
+        chat = self.chats.get(chat_id)
+        return dict(chat) if chat else None
+
+    async def daftar_pesan(self, chat_id: str, limit: int = 200) -> list[dict]:
+        self.calls.append(("daftar_pesan", chat_id, limit))
+        if chat_id not in self.chats:
+            raise _404("GET", f"/v1/chats/{chat_id}/messages")
+        return [dict(m) for m in self.messages.get(chat_id, [])[-limit:]]
+
+    async def kirim_pesan_mentah(
+        self,
+        chat_id: str,
+        role: str,
+        content: str,
+        speaker: str | None = None,
+    ) -> dict:
+        self.calls.append(("kirim_pesan_mentah", chat_id, role, content, speaker))
+        if chat_id not in self.chats:
+            raise _404("POST", f"/v1/chats/{chat_id}/messages")
+        return self._append_message(chat_id, role, content, speaker)
+
+    async def generate_balasan(
+        self, chat_id: str, char_name: str, extra_instruction: str = ""
+    ) -> str:
+        self.calls.append(("generate_balasan", chat_id, char_name, extra_instruction))
+        if chat_id not in self.chats:
+            raise _404("POST", f"/v1/chats/{chat_id}/generate")
+        reply = (
+            self.generate_queue.pop(0)
+            if self.generate_queue
+            else f"balasan baru {self._seq['msg'] + 1}"
+        )
+        self._append_message(chat_id, "assistant", reply, char_name)
+        return reply
 
     async def patch_chat(self, chat_id: str, payload: dict) -> None:
         self.calls.append(("patch_chat", chat_id, payload))
@@ -120,6 +182,7 @@ class FakeBridge:
     async def hapus_chat(self, chat_id: str) -> None:
         self.calls.append(("hapus_chat", chat_id))
         self.chats.pop(chat_id, None)
+        self.messages.pop(chat_id, None)
 
     async def ambil_memori(self, chat_id: str) -> str:
         self.calls.append(("ambil_memori", chat_id))
@@ -321,3 +384,108 @@ async def test_reset_chat_404_karakter_mereset_state(tmp_path):
     assert saved is False
     assert "remote_char_id" not in session.state
     assert "chat_id" not in session.state
+
+async def test_regenerate_last_membuat_chat_baru_tanpa_balasan_lama(tmp_path):
+    bridge = FakeBridge()
+    session = _session(tmp_path, bridge)
+    await session.ensure_ready("Ayu", "cewek ramah")
+    old_chat = session.chat_id
+    bridge._append_message(old_chat, "user", "Ayo bermain", "Ayu")
+    bridge._append_message(old_chat, "assistant", "Balasan lama", "Seika")
+    bridge.chats[old_chat]["memory"] = "Ingatan penting"
+    bridge.generate_queue = ["Balasan baru!"]
+
+    result = await session.regenerate_last("Ayu", "cewek ramah")
+
+    assert result == "Balasan baru!"
+    assert session.chat_id != old_chat
+    assert old_chat not in bridge.chats
+    new_messages = bridge.messages[session.chat_id]
+    assert [(m["role"], m["content"]) for m in new_messages] == [
+        ("user", "Ayo bermain"),
+        ("assistant", "Balasan baru!"),
+    ]
+    assert bridge.chats[session.chat_id]["memory"] == "Ingatan penting"
+    assert bridge.chats[session.chat_id]["settings"] == CHAT_SETTINGS
+
+
+async def test_regenerate_last_tanpa_balasan_mengembalikan_none(tmp_path):
+    bridge = FakeBridge()
+    session = _session(tmp_path, bridge)
+    await session.ensure_ready("Ayu", "cewek ramah")
+
+    assert await session.regenerate_last("Ayu", "cewek ramah") is None
+
+
+async def test_regenerate_gagal_tidak_menghapus_chat_lama(tmp_path, monkeypatch):
+    bridge = FakeBridge()
+    session = _session(tmp_path, bridge)
+    await session.ensure_ready("Ayu", "cewek ramah")
+    old_chat = session.chat_id
+    bridge._append_message(old_chat, "user", "Halo", "Ayu")
+    bridge._append_message(old_chat, "assistant", "Hai", "Seika")
+
+    async def fail_generate(*args, **kwargs):
+        raise RuntimeError("gagal generate")
+
+    monkeypatch.setattr(bridge, "generate_balasan", fail_generate)
+    with pytest.raises(RuntimeError):
+        await session.regenerate_last("Ayu", "cewek ramah")
+
+    assert session.chat_id == old_chat
+    assert old_chat in bridge.chats
+    assert list(bridge.chats) == [old_chat]
+
+
+async def test_continue_last_menggabungkan_dua_pesan_assistant(tmp_path):
+    bridge = FakeBridge()
+    session = _session(tmp_path, bridge)
+    await session.ensure_ready("Ayu", "cewek ramah")
+    old_chat = session.chat_id
+    bridge._append_message(old_chat, "user", "Ayo bermain", "Ayu")
+    bridge._append_message(old_chat, "assistant", "Kalimat awal", "Seika")
+    bridge.generate_queue = ["dan lanjutannya."]
+
+    old_text, merged = await session.continue_last("Ayu", "cewek ramah")
+
+    assert old_text == "Kalimat awal"
+    assert merged == "Kalimat awal\ndan lanjutannya."
+    assert session.chat_id != old_chat
+    assert old_chat not in bridge.chats
+    new_messages = bridge.messages[session.chat_id]
+    assert [m["content"] for m in new_messages] == ["Ayo bermain", merged]
+    assert new_messages[-1]["role"] == "assistant"
+    generate_calls = [c for c in bridge.calls if c[0] == "generate_balasan"]
+    assert len(generate_calls) == 1
+    assert "Lanjutkan pesan terakhirmu" in generate_calls[0][3]
+
+
+async def test_edit_last_mengganti_isi_balasan_terakhir(tmp_path):
+    bridge = FakeBridge()
+    session = _session(tmp_path, bridge)
+    await session.ensure_ready("Ayu", "cewek ramah")
+    old_chat = session.chat_id
+    bridge._append_message(old_chat, "user", "Halo", "Ayu")
+    bridge._append_message(old_chat, "assistant", "Teks lama", "Seika")
+    bridge.chats[old_chat]["memory"] = "Memori"
+
+    ok = await session.edit_last("Ayu", "cewek ramah", "Teks baru edit")
+
+    assert ok is True
+    assert session.chat_id != old_chat
+    assert old_chat not in bridge.chats
+    new_chat = session.chat_id
+    assert bridge.chats[new_chat]["memory"] == "Memori"
+    assert [m["content"] for m in bridge.messages[new_chat]] == [
+        "Halo",
+        "Teks baru edit",
+    ]
+    assert bridge.messages[new_chat][-1]["role"] == "assistant"
+
+
+async def test_edit_last_tanpa_balasan_mengembalikan_false(tmp_path):
+    bridge = FakeBridge()
+    session = _session(tmp_path, bridge)
+    await session.ensure_ready("Ayu", "cewek ramah")
+
+    assert await session.edit_last("Ayu", "cewek ramah", "baru") is False

@@ -1,11 +1,20 @@
 from __future__ import annotations
 
 import base64
-from typing import Any, Optional
+import json
+from typing import Any, Awaitable, Callable, Optional
 
 import httpx
 
 from core.config import MAX_MEMORY_CHARS
+
+
+class BridgeGenerationError(RuntimeError):
+    """Error generasi yang dikirim lewat event SSE dari /generate/stream."""
+
+    def __init__(self, message: str, status_code: int = 502) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class PerchanceBridgeClient:
@@ -55,6 +64,12 @@ class PerchanceBridgeClient:
         if res.status_code != 404:
             res.raise_for_status()
 
+    async def daftar_karakter(self) -> list[dict[str, Any]]:
+        res = await self.client.get("/v1/characters")
+        res.raise_for_status()
+        data = res.json()
+        return data if isinstance(data, list) else []
+
     async def tambah_lore(self, remote_char_id: str, lore_items: list[dict[str, Any]]) -> None:
         for item in lore_items:
             res = await self.client.post(
@@ -84,6 +99,7 @@ class PerchanceBridgeClient:
         title: str,
         user_name: str,
         settings: Optional[dict[str, Any]] = None,
+        include_greetings: bool = True,
     ) -> str:
         payload: dict[str, Any] = {
             "title": title,
@@ -92,9 +108,54 @@ class PerchanceBridgeClient:
         }
         if settings is not None:
             payload["settings"] = settings
+        if not include_greetings:
+            payload["include_greetings"] = False
         res = await self.client.post("/v1/chats", json=payload)
         res.raise_for_status()
         return res.json()["id"]
+
+    async def daftar_chat(self) -> list[dict[str, Any]]:
+        res = await self.client.get("/v1/chats")
+        res.raise_for_status()
+        data = res.json()
+        return data if isinstance(data, list) else []
+
+    async def ambil_chat(self, chat_id: str) -> Optional[dict[str, Any]]:
+        res = await self.client.get(f"/v1/chats/{chat_id}")
+        res.raise_for_status()
+        data = res.json()
+        return data if isinstance(data, dict) else None
+
+    async def daftar_pesan(self, chat_id: str, limit: int = 200) -> list[dict[str, Any]]:
+        res = await self.client.get(
+            f"/v1/chats/{chat_id}/messages", params={"limit": limit}
+        )
+        res.raise_for_status()
+        data = res.json()
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict):
+            messages = data.get("messages")
+            return messages if isinstance(messages, list) else []
+        return []
+
+    async def kirim_pesan_mentah(
+        self,
+        chat_id: str,
+        role: str,
+        content: str,
+        speaker: Optional[str] = None,
+    ) -> Optional[dict[str, Any]]:
+        payload: dict[str, Any] = {"role": role, "content": content}
+        if speaker:
+            payload["speaker"] = speaker
+        res = await self.client.post(f"/v1/chats/{chat_id}/messages", json=payload)
+        res.raise_for_status()
+        try:
+            data = res.json()
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
 
     async def patch_chat(self, chat_id: str, payload: dict[str, Any]) -> None:
         res = await self.client.patch(f"/v1/chats/{chat_id}", json=payload)
@@ -107,14 +168,15 @@ class PerchanceBridgeClient:
         )
         res.raise_for_status()
 
-    async def generate_balasan(self, chat_id: str, char_name: str) -> str:
-        gen_res = await self.client.post(
-            f"/v1/chats/{chat_id}/generate",
-            json={"num_messages": 1, "speaker": char_name},
-        )
-        gen_res.raise_for_status()
-        data = gen_res.json()
+    @staticmethod
+    def _generate_payload(char_name: str, extra_instruction: str = "") -> dict[str, Any]:
+        payload: dict[str, Any] = {"num_messages": 1, "speaker": char_name}
+        if extra_instruction.strip():
+            payload["extra_instruction"] = extra_instruction.strip()
+        return payload
 
+    @staticmethod
+    def _extract_reply(data: Any) -> str:
         if isinstance(data, dict):
             messages = data.get("messages")
             if isinstance(messages, list) and messages:
@@ -125,8 +187,83 @@ class PerchanceBridgeClient:
                 value = data.get(key)
                 if isinstance(value, str) and value.strip():
                     return value.strip()
-
         return str(data).strip()
+
+    async def generate_balasan(
+        self, chat_id: str, char_name: str, extra_instruction: str = ""
+    ) -> str:
+        gen_res = await self.client.post(
+            f"/v1/chats/{chat_id}/generate",
+            json=self._generate_payload(char_name, extra_instruction),
+        )
+        gen_res.raise_for_status()
+        return self._extract_reply(gen_res.json())
+
+    async def generate_balasan_stream(
+        self,
+        chat_id: str,
+        char_name: str,
+        extra_instruction: str = "",
+        on_token: Optional[Callable[[str], Awaitable[None]]] = None,
+    ) -> str:
+        """Stream balasan via SSE /generate/stream, panggil on_token tiap chunk."""
+        payload = self._generate_payload(char_name, extra_instruction)
+        final_text = ""
+        tokens: list[str] = []
+
+        async with self.client.stream(
+            "POST", f"/v1/chats/{chat_id}/generate/stream", json=payload
+        ) as res:
+            res.raise_for_status()
+            async for raw_line in res.aiter_lines():
+                line = raw_line.strip()
+                if not line.startswith("data:"):
+                    continue
+                raw = line[5:].strip()
+                if not raw:
+                    continue
+                try:
+                    event = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                event_type = event.get("type")
+                if event_type == "token":
+                    text = event.get("text")
+                    if isinstance(text, str) and text:
+                        tokens.append(text)
+                        if on_token is not None:
+                            await on_token(text)
+                elif event_type == "done":
+                    messages = event.get("messages")
+                    if isinstance(messages, list) and messages:
+                        last = messages[-1]
+                        if isinstance(last, dict):
+                            final_text = (
+                                last.get("content") or last.get("text") or ""
+                            ).strip()
+                    if not final_text:
+                        raw_text = event.get("raw_text")
+                        if isinstance(raw_text, str):
+                            final_text = raw_text.strip()
+                elif event_type == "error":
+                    detail = str(event.get("detail") or "stream generation error")
+                    code = str(event.get("code") or "")
+                    status = (
+                        429
+                        if code
+                        in {
+                            "invalid_data",
+                            "network_busy",
+                            "too_many_requests",
+                            "rate_limited",
+                        }
+                        else 502
+                    )
+                    raise BridgeGenerationError(detail, status)
+
+        return final_text or "".join(tokens).strip()
 
     async def kirim_pesan_dan_generate(
         self, chat_id: str, char_name: str, user_name: str, teks_user: str
@@ -152,17 +289,10 @@ class PerchanceBridgeClient:
 
     async def ambil_pesan_terakhir(self, chat_id: str, limit: int = 6) -> list[dict[str, Any]]:
         try:
-            res = await self.client.get(
-                f"/v1/chats/{chat_id}/messages", params={"limit": limit}
-            )
-            if res.status_code == 200:
-                data = res.json()
-                msgs = data if isinstance(data, list) else data.get("messages", [])
-                if isinstance(msgs, list):
-                    return msgs[-limit:]
+            messages = await self.daftar_pesan(chat_id, limit=limit)
+            return messages[-limit:]
         except httpx.HTTPError:
-            pass
-        return []
+            return []
 
     async def ambil_dan_ringkas_memori(self, chat_id: str) -> str:
         try:

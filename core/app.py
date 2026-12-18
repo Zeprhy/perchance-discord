@@ -15,6 +15,7 @@ from core.card import baca_kartu_png
 from core.config import (
     BRIDGE_STARTUP_WAIT_SECONDS,
     CHARACTERS_DIR,
+    GROUP_RP_ENABLED,
     HISTORY_DIR,
     HTTP_TIMEOUT_SECONDS,
     PERCHANCE_API_URL,
@@ -22,8 +23,8 @@ from core.config import (
     PERCHANCE_CDP_URL,
     ensure_directories,
 )
+from core.group import RPGroupCoordinator
 from core.logging_setup import setup_logging
-from core.painter import ScenePainter
 from core.session import CharacterSession
 from core.triggers import TriggerRegistry
 
@@ -111,7 +112,7 @@ async def main() -> None:
         api_key=PERCHANCE_BEARER_TOKEN,
         timeout=HTTP_TIMEOUT_SECONDS,
     )
-    painter = ScenePainter(bridge)
+    group = RPGroupCoordinator(enabled=GROUP_RP_ENABLED) if len(entries) > 1 else None
 
     try:
         await _preflight(bridge)
@@ -143,11 +144,13 @@ async def main() -> None:
                 base_triggers=base_triggers,
                 bridge=bridge,
                 session=session,
-                painter=painter,
                 trigger_registry=trigger_registry,
+                group=group,
                 is_primary=(index == 0),
                 intents=intents,
             )
+            if group is not None:
+                group.register(bot)
             tasks.append(bot.start(entry["token"]))
 
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -155,5 +158,6 @@ async def main() -> None:
             if isinstance(result, Exception):
                 logger.error("[BOT ERROR] %s: %s", type(result).__name__, result)
     finally:
-        await painter.tutup()
+        if group is not None:
+            await group.close()
         await bridge.tutup()

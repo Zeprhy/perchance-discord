@@ -1,0 +1,172 @@
+import asyncio
+from types import SimpleNamespace
+
+import core.group as group_module
+from core.group import RPGroupCoordinator
+
+
+class FakeAuthor:
+    def __init__(self, author_id, display_name):
+        self.id = author_id
+        self.display_name = display_name
+
+
+class FakeDiscordMessage:
+    def __init__(self, author, content, message_id=0):
+        self.author = author
+        self.content = content
+        self.id = message_id
+
+
+class FakeChannel:
+    def __init__(self, messages):
+        self.id = 555
+        self._messages = list(messages)
+
+    def history(self, limit=20):
+        messages = list(reversed(self._messages))[:limit]
+        return FakeAsyncIterator(messages)
+
+
+class FakeAsyncIterator:
+    def __init__(self, items):
+        self._items = list(items)
+        self._index = 0
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._index >= len(self._items):
+            raise StopAsyncIteration
+        item = self._items[self._index]
+        self._index += 1
+        return item
+
+
+class FakeBot:
+    def __init__(self, char_id, name, user_id):
+        self.char_id = char_id
+        self.card = {"name": name}
+        self.user = SimpleNamespace(id=user_id)
+        self.received = []
+
+    async def kirim_dan_balas(self, message, prompt, user_name, user_persona, **kwargs):
+        self.received.append((message, prompt, user_name, user_persona, kwargs))
+
+
+async def test_collect_context_membaca_pesan_sejak_giliran_terakhir(monkeypatch):
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    coordinator = RPGroupCoordinator(enabled=True, cooldown=0)
+    seika = FakeBot("seika", "Seika", 10)
+    yume = FakeBot("yume", "Yumenoki", 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+
+    channel = FakeChannel(
+        [
+            FakeDiscordMessage(FakeAuthor(99, "Ayu"), "Pesan lama", 1),
+            FakeDiscordMessage(FakeAuthor(10, "Seika"), "Balasanku dulu", 2),
+            FakeDiscordMessage(FakeAuthor(99, "Ayu"), "Apa kabar?", 3),
+            FakeDiscordMessage(FakeAuthor(20, "Yumenoki"), "Halo <@10>", 4),
+        ]
+    )
+
+    context = await coordinator.collect_context(seika, channel)
+
+    assert "Seika: Balasanku dulu" not in context
+    assert "Ayu: Apa kabar?" in context
+    assert "Yumenoki: Halo @Seika" in context
+    assert "KONTEKS ADEGAN GRUP" in context
+
+    excluded = await coordinator.collect_context(seika, channel, exclude_message_id=3)
+    assert "Apa kabar" not in excluded
+    assert "Yumenoki: Halo @Seika" in excluded
+
+
+async def test_maybe_schedule_reactions_memilih_karakter_yang_disebut(monkeypatch):
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    coordinator = RPGroupCoordinator(enabled=True, cooldown=0, max_depth=2)
+    seika = FakeBot("seika", "Seika", 10)
+    yume = FakeBot("yume", "Yumenoki", 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+
+    source_message = SimpleNamespace(id=100)
+    channel = FakeChannel([])
+    scheduled = coordinator.maybe_schedule_reactions(
+        seika,
+        channel,
+        source_message,
+        "*Seika menoleh ke Yumenoki.*",
+    )
+
+    assert scheduled == [yume]
+    await asyncio.sleep(0)
+    assert len(yume.received) == 1
+    _, prompt, user_name, _, kwargs = yume.received[0]
+    assert "REAKSI KARAKTER LAIN" in prompt
+    assert "Seika" in prompt
+    assert user_name == "Ayu"
+    assert kwargs["group_depth"] == 1
+    assert kwargs["notify_group"] is True
+    await coordinator.close()
+
+
+async def test_maybe_schedule_reactions_menghormati_cooldown_dan_depth(monkeypatch):
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    coordinator = RPGroupCoordinator(enabled=True, cooldown=100, max_depth=1)
+    seika = FakeBot("seika", "Seika", 10)
+    yume = FakeBot("yume", "Yumenoki", 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+    channel = FakeChannel([])
+    source_message = SimpleNamespace(id=100)
+
+    first = coordinator.maybe_schedule_reactions(
+        seika, channel, source_message, "Halo Yumenoki"
+    )
+    second = coordinator.maybe_schedule_reactions(
+        seika, channel, source_message, "Halo lagi Yumenoki"
+    )
+    too_deep = coordinator.maybe_schedule_reactions(
+        seika, channel, source_message, "Halo Yumenoki", depth=1
+    )
+
+    assert first == [yume]
+    assert second == []
+    assert too_deep == []
+    await coordinator.close()
+
+
+async def test_maybe_schedule_reactions_mention_discord_dan_skip_visited():
+    coordinator = RPGroupCoordinator(enabled=True, cooldown=0, max_depth=2)
+    seika = FakeBot("seika", "Seika", 10)
+    yume = FakeBot("yume", "Yumenoki", 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+    channel = FakeChannel([])
+    source_message = SimpleNamespace(id=100)
+
+    scheduled = coordinator.maybe_schedule_reactions(
+        seika, channel, source_message, "Hai <@20>"
+    )
+    assert scheduled == [yume]
+
+    scheduled_visited = coordinator.maybe_schedule_reactions(
+        seika,
+        channel,
+        source_message,
+        "Hai <@20>",
+        visited=frozenset({"yume"}),
+    )
+    assert scheduled_visited == []
+    await coordinator.close()

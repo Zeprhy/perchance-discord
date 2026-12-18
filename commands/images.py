@@ -6,58 +6,60 @@ import logging
 import discord
 import httpx
 
+from core.card import ganti_placeholder
+
 logger = logging.getLogger(__name__)
 
 
-def _fallback_prompt(bot, riwayat: list[str]) -> str:
-    char_name = bot.card["name"]
-    char_desc = (bot.card.get("description") or "").strip()
-    scenario = (bot.card.get("scenario") or "").strip()
-    ringkas = " ".join(riwayat[-2:])[:300] if riwayat else scenario
-    return f"Anime illustration of {char_name}, {char_desc[:150]}, current scene: {ringkas}"
+def _rapikan(teks: str, limit: int) -> str:
+    return " ".join((teks or "").split())[:limit].strip()
 
 
-async def _buat_prompt_kejadian_sekarang(bot, message: discord.Message, chat_id: str | None) -> str:
-    """Mengambil konteks kejadian saat ini lalu mengubahnya jadi prompt visual."""
+async def _kumpulkan_riwayat(
+    bot, message: discord.Message, chat_id: str | None, limit: int = 6
+) -> list[str]:
     riwayat: list[str] = []
-
     if chat_id:
-        msgs = await bot.bridge.ambil_pesan_terakhir(chat_id, limit=6)
+        msgs = await bot.bridge.ambil_pesan_terakhir(chat_id, limit=limit)
         for msg in msgs:
-            speaker = msg.get("name") or msg.get("role") or "Unknown"
+            speaker = msg.get("speaker") or msg.get("name") or msg.get("role") or "Unknown"
             teks = (msg.get("content") or msg.get("text") or "").strip()
             if teks:
                 riwayat.append(f"{speaker}: {teks}")
 
     if not riwayat:
-        async for msg in message.channel.history(limit=6):
+        async for msg in message.channel.history(limit=limit):
             if msg.id == message.id or msg.content.strip().startswith("!"):
                 continue
             if msg.content.strip():
                 riwayat.append(f"{msg.author.display_name}: {msg.content.strip()}")
         riwayat.reverse()
+    return riwayat
 
-    char_name = bot.card["name"]
-    char_desc = (bot.card.get("description") or "").strip()[:350]
-    scenario = (bot.card.get("scenario") or "").strip()[:250]
-    first_mes = (bot.card.get("first_mes") or "").strip()[:250]
-    recent_rp = "\n".join(riwayat) if riwayat else first_mes
 
-    konteks = (
-        f"Character Name: {char_name}\n"
-        f"Character Appearance & Traits: {char_desc}\n"
-        f"Setting / Scenario: {scenario}\n"
-        f"Latest Roleplay Events (most recent at bottom):\n{recent_rp}"
+def _susun_prompt_visual(bot, riwayat: list[str]) -> str:
+    """Susun prompt gambar langsung dari kartu + kejadian terkini (tanpa LLM tambahan)."""
+    card = bot.card
+    char_name = card["name"]
+    description = _rapikan(
+        ganti_placeholder(card.get("description") or "", char_name, ""), 400
     )
+    personality = _rapikan(card.get("personality") or "", 200)
+    scenario = _rapikan(card.get("scenario") or "", 250)
+    first_mes = _rapikan(card.get("first_mes") or "", 250)
+    recent_rp = _rapikan(" ".join(riwayat[-2:]) if riwayat else first_mes, 450)
 
-    try:
-        visual_prompt = await bot.painter.prompt_from_context(konteks)
-        if visual_prompt:
-            return visual_prompt
-    except Exception as exc:
-        logger.warning("[IMAGINE %s] ScenePainter gagal: %s", char_name, exc)
-
-    return _fallback_prompt(bot, riwayat)
+    parts = [f"Anime illustration of {char_name}"]
+    if description:
+        parts.append(f"character appearance: {description}")
+    if personality:
+        parts.append(f"personality: {personality}")
+    if scenario:
+        parts.append(f"setting: {scenario}")
+    if recent_rp:
+        parts.append(f"current scene: {recent_rp}")
+    parts.append("high quality anime art, expressive, detailed lighting")
+    return ", ".join(parts)[:1200]
 
 
 async def _kirim_hasil_gambar(
@@ -86,7 +88,8 @@ async def _kirim_hasil_gambar(
 async def handle_imagine(bot, message: discord.Message) -> None:
     async with bot.turn_lock:
         chat_id = bot.session.chat_id
-        prompt_final = await _buat_prompt_kejadian_sekarang(bot, message, chat_id)
+        riwayat = await _kumpulkan_riwayat(bot, message, chat_id)
+        prompt_final = _susun_prompt_visual(bot, riwayat)
         await _kirim_hasil_gambar(
             message, chat_id, bot.bridge, prompt_final, "*Ilustrasi kejadian saat ini:*"
         )

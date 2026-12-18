@@ -58,6 +58,13 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `PERCHANCE_CDP_URL` | `http://127.0.0.1:9222` | CDP browser untuk preflight startup |
 | `PERCHANCE_HTTP_TIMEOUT` | `300` | Timeout request bot ke bridge (detik) |
 | `BRIDGE_STARTUP_WAIT` | `90` | Batas tunggu health bridge saat startup (detik) |
+| `STREAM_REPLIES` | `true` | Stream balasan via `/generate/stream` dengan preview live |
+| `GROUP_RP_ENABLED` | `true` | Group RP: konteks lintas karakter & reaksi berantai |
+| `GROUP_CHAIN_MAX_DEPTH` | `2` | Batas kedalaman reaksi berantai antar-karakter |
+| `GROUP_MAX_TARGETS_PER_REPLY` | `2` | Maksimal karakter yang bereaksi per balasan |
+| `GROUP_REACTION_COOLDOWN` | `12` | Jeda minimal (detik) reaksi ke karakter yang sama di channel |
+| `ORPHAN_CLEANUP_ENABLED` | `true` | Bersihkan karakter/chat remote yatim saat bot utama startup |
+| `ORPHAN_CLEANUP_GRACE_SECONDS` | `60` | Remote yang lebih baru dari ini tidak dianggap orphan |
 | `DEFAULT_USER_NAME` | `User` | Nama user default bila `UserPersona.txt` kosong |
 | `DEFAULT_USER_PERSONA` | kosong | Deskripsi user default |
 
@@ -68,7 +75,12 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
   karakter dibuat ulang dan sesi remote lama dibersihkan.
 - `!profile` — profil karakter, trigger, dan memori aktif.
 - `!ooc <tanya>` / `!scene <latar>` / `!timeskip <waktu>` — kontrol roleplay.
-- `!imagine` — ilustrasi kejadian RP saat ini.
+- `!regenerate` (alias `!regen`, `!ulang`) — buat ulang balasan karakter terakhir.
+- `!continue [arahan]` (alias `!lanjut`) — lanjutkan balasan terakhir yang terpotong;
+  hasil digabung ke balasan lama dan pesan Discord diperbarui.
+- `!edit <teks>` — ganti teks balasan karakter terakhir di Discord dan histori remote.
+- `!imagine` — ilustrasi kejadian RP saat ini (prompt disusun langsung dari kartu +
+  konteks, tanpa panggilan LLM ScenePainter tambahan).
 - `!generate_image <prompt>` — gambar custom (tidak mengotori riwayat RP).
 - `!reset` — reset obrolan karakter terpilih (chat Discord tetap ada).
 - `!sweep` — reset chat & ringkas memori **semua karakter**; chat Discord dibersihkan
@@ -82,6 +94,11 @@ Aturan pemilihan responder: DM ke bot selalu dijawab bot penerima; mention beber
 dipilih ID bot terkecil; reply ke bot dijawab bot yang di-reply; tanpa keduanya dipakai
 karakter utama (urutan file di `characters/`). Aksi dengan `@mention` ganda juga hanya
 diekspos oleh responder.
+
+Group RP: sebelum generate, tiap karakter menerima konteks pesan user & karakter lain di
+channel sejak giliran terakhirnya. Bila balasan menyebut nama karakter lain (atau
+`@mention`), karakter tersebut dijadwalkan merespons dengan batas kedalaman, cooldown, dan
+maksimal target di atas agar percakapan tidak berputar tanpa henti.
 
 ## Pengujian
 
@@ -112,3 +129,10 @@ Atau jalankan `pytest` langsung dari root proyek.
 - Jika bridge membalas 404 saat sesi dipakai, bot membersihkan sesi remote, membuat sesi
   baru, lalu mengirim ulang pesan user. Retry otomatis hanya untuk 429/502/503 saat
   generate; timeout tidak di-retry agar tidak menggandakan aksi.
+- Regenerate/edit/continue memakai kloning chat via API bridge (buat chat baru, salin
+  memori + settings + pesan, generate, baru hapus chat lama) karena bridge tidak punya
+  endpoint hapus/edit pesan. Bila langkah gagal, chat lama tetap utuh.
+- Orphan cleanup dijalankan bot utama saat startup: chat berjudul `Discord-*` /
+  `ScenePainterTemp` dan karakter remote yang tidak direferensikan state lokal dihapus.
+  Chat/karakter asing (di luar pola tersebut) dibiarkan, dan item berumur < grace
+  dilewati untuk mencegah balapan dengan karakter yang baru dibuat.

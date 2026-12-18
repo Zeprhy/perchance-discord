@@ -3,20 +3,24 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Optional
+import time
+from typing import Any, Optional
 
 import discord
 import httpx
 
 from commands.router import handle_feature_command
-from core.bridge_client import PerchanceBridgeClient
+from core.bridge_client import BridgeGenerationError, PerchanceBridgeClient
 from core.cache import file_signature
+from core.cleanup import cleanup_orphan_remotes
 from core.config import (
     DEFAULT_USER_NAME,
     DEFAULT_USER_PERSONA,
     HISTORY_DIR,
+    ORPHAN_CLEANUP_ENABLED,
+    ORPHAN_CLEANUP_GRACE_SECONDS,
+    STREAM_REPLIES,
 )
-from core.painter import ScenePainter
 from core.prompts import (
     TRIGGER_PATH,
     load_triggers_for_character,
@@ -28,6 +32,18 @@ from core.triggers import TriggerRegistry
 from ui.formatter import send_formatted_reply
 
 logger = logging.getLogger(__name__)
+
+STREAM_PREFIX_RE = re.compile(r"^\s*\[\[[^\]\n]+\]\]\s*:\s*")
+
+
+def _preview_stream_text(raw: str) -> str:
+    text = STREAM_PREFIX_RE.sub("", raw or "", count=1).strip()
+    if not text:
+        return ""
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    if len(text) > 1800:
+        text = "…" + text[-1799:]
+    return text
 
 
 async def resolve_reference_message(message: discord.Message) -> Optional[discord.Message]:
@@ -64,8 +80,8 @@ class CharacterBot(discord.Client):
         base_triggers: list[str],
         bridge: PerchanceBridgeClient,
         session: CharacterSession,
-        painter: ScenePainter,
         trigger_registry: TriggerRegistry,
+        group: Optional[Any] = None,
         is_primary: bool = False,
         **kwargs,
     ) -> None:
@@ -77,10 +93,12 @@ class CharacterBot(discord.Client):
         self.base_triggers = base_triggers
         self.bridge = bridge
         self.session = session
-        self.painter = painter
         self.trigger_registry = trigger_registry
+        self.group = group
         self.is_primary = is_primary
         self.turn_lock = asyncio.Lock()
+        self._last_reply_messages: dict[int, Any] = {}
+        self._orphan_cleanup_attempted = False
 
         self._trigger_signature: Optional[tuple[int, int]] = None
         self.trigger_names: list[str] = []
@@ -143,12 +161,33 @@ class CharacterBot(discord.Client):
                     raise
                 await asyncio.sleep(2)
 
-    async def _generate_retry(self, chat_id: str) -> str:
+    async def _generate_retry(
+        self,
+        chat_id: str,
+        extra_instruction: str = "",
+        on_token: Optional[Any] = None,
+    ) -> str:
         for attempt in range(3):
             try:
+                if on_token is not None:
+                    return await self.bridge.generate_balasan_stream(
+                        chat_id,
+                        self.card["name"],
+                        extra_instruction=extra_instruction,
+                        on_token=on_token,
+                    )
+                if extra_instruction:
+                    return await self.bridge.generate_balasan(
+                        chat_id,
+                        self.card["name"],
+                        extra_instruction=extra_instruction,
+                    )
                 return await self.bridge.generate_balasan(chat_id, self.card["name"])
-            except httpx.HTTPStatusError as exc:
-                code = exc.response.status_code
+            except (httpx.HTTPStatusError, BridgeGenerationError) as exc:
+                if isinstance(exc, httpx.HTTPStatusError):
+                    code = exc.response.status_code
+                else:
+                    code = exc.status_code
                 if code in (429, 502, 503) and attempt < 2:
                     logger.warning(
                         "[RETRY %s] Generate HTTP %s, percobaan %d",
@@ -167,12 +206,16 @@ class CharacterBot(discord.Client):
         user_name: str,
         user_persona: str,
         prompt_text: str,
+        extra_instruction: str = "",
+        on_token: Optional[Any] = None,
     ) -> str:
         recovered = False
         while True:
             try:
                 await self._kirim_pesan_retry(chat_id, user_name, prompt_text)
-                return await self._generate_retry(chat_id)
+                return await self._generate_retry(
+                    chat_id, extra_instruction=extra_instruction, on_token=on_token
+                )
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code == 404 and not recovered:
                     recovered = True
@@ -190,26 +233,100 @@ class CharacterBot(discord.Client):
         user_name: str,
         user_persona: str,
         format_rp: bool = True,
-    ) -> None:
+        *,
+        group_depth: int = 0,
+        group_visited: Optional[frozenset[str]] = None,
+        notify_group: bool = True,
+    ) -> Optional[str]:
         """Kirim pesan ke bridge, generate balasan, lalu balas ke Discord."""
         async with self.turn_lock:
             async with message.channel.typing():
+                preview: dict[str, Any] = {
+                    "message": None,
+                    "last_edit": 0.0,
+                    "raw": "",
+                }
+
+                async def cleanup_preview() -> None:
+                    preview_message = preview["message"]
+                    preview["message"] = None
+                    if preview_message is not None:
+                        try:
+                            await preview_message.delete()
+                        except Exception:
+                            pass
+
+                async def on_token(chunk: str) -> None:
+                    preview["raw"] += chunk
+                    text = _preview_stream_text(preview["raw"])
+                    if not text:
+                        return
+                    now = time.monotonic()
+                    preview_message = preview["message"]
+                    if preview_message is not None and (now - preview["last_edit"]) < 0.8:
+                        return
+                    try:
+                        if preview_message is None:
+                            preview["message"] = await message.reply(
+                                text, mention_author=False
+                            )
+                        else:
+                            await preview_message.edit(content=text)
+                        preview["last_edit"] = now
+                    except Exception:
+                        pass
+
                 try:
                     chat_id = await self.session.ensure_ready(user_name, user_persona)
-                    balasan = await self._kirim_dan_generate(
-                        chat_id, user_name, user_persona, prompt_text
+                    group_context = ""
+                    if self.group is not None:
+                        group_context = await self.group.collect_context(
+                            self,
+                            message.channel,
+                            exclude_message_id=getattr(message, "id", None),
+                        )
+                    use_stream = bool(
+                        STREAM_REPLIES
+                        and hasattr(self.bridge, "generate_balasan_stream")
                     )
+                    balasan = await self._kirim_dan_generate(
+                        chat_id,
+                        user_name,
+                        user_persona,
+                        prompt_text,
+                        extra_instruction=group_context,
+                        on_token=on_token if use_stream else None,
+                    )
+                    await cleanup_preview()
                     if not balasan:
                         balasan = "*(Tidak ada balasan teks yang diterima dari server bridge.)*"
 
+                    sent = None
                     if format_rp:
-                        await send_formatted_reply(message, balasan)
+                        sent = await send_formatted_reply(message, balasan)
                     else:
                         for i in range(0, len(balasan), 1950):
-                            await message.reply(balasan[i : i + 1950])
-                except httpx.HTTPStatusError as exc:
-                    status = exc.response.status_code
-                    body = exc.response.text[:300]
+                            sent = await message.reply(balasan[i : i + 1950])
+                    if sent is not None:
+                        self._last_reply_messages[getattr(message.channel, "id", 0)] = sent
+                        if notify_group and self.group is not None:
+                            self.group.maybe_schedule_reactions(
+                                self,
+                                message.channel,
+                                sent,
+                                balasan,
+                                depth=group_depth,
+                                visited=group_visited,
+                            )
+                    return balasan
+                except (httpx.HTTPStatusError, BridgeGenerationError) as exc:
+                    await cleanup_preview()
+                    if isinstance(exc, httpx.HTTPStatusError):
+                        status = exc.response.status_code
+                        body = exc.response.text[:300]
+                    else:
+                        status = exc.status_code
+                        body = str(exc)[:300]
                     logger.warning(
                         "[HTTP ERROR %s] %s -> %s", self.card["name"], status, body
                     )
@@ -224,9 +341,11 @@ class CharacterBot(discord.Client):
                         reply_text = f"*(Bridge mengembalikan status {status}.)*"
                     await message.reply(reply_text)
                 except httpx.ReadTimeout:
+                    await cleanup_preview()
                     logger.warning("[TIMEOUT %s] Server terlalu lama merespons.", self.card["name"])
                     await message.reply("*(Server terlalu lama merespons. Coba lagi.)*")
                 except (httpx.ConnectError, httpx.ConnectTimeout):
+                    await cleanup_preview()
                     logger.warning(
                         "[CONN ERROR %s] Bridge tidak bisa dihubungi.", self.card["name"]
                     )
@@ -235,11 +354,15 @@ class CharacterBot(discord.Client):
                         "Pastikan servernya aktif.)*"
                     )
                 except Exception as exc:
+                    await cleanup_preview()
                     logger.exception("[ERROR %s] %s", self.card["name"], exc)
                     await message.reply(f"*(Error saat memproses balasan: {type(exc).__name__})*")
+                return None
 
     async def on_ready(self) -> None:
         self._refresh_triggers(force=True)
+        if self.group is not None:
+            self.group.bind_user(self)
         user_name, _ = load_user_persona(DEFAULT_USER_NAME, DEFAULT_USER_PERSONA)
         jumlah_lore = len(self.card.get("lorebook", []))
         logger.info(
@@ -261,6 +384,24 @@ class CharacterBot(discord.Client):
                 logger.info("[AVATAR] Foto profil %s berhasil dipasang!", self.card["name"])
             except Exception as exc:
                 logger.info("[INFO] Lewati update avatar %s: %s", self.card["name"], exc)
+
+        if self.is_primary and not self._orphan_cleanup_attempted:
+            self._orphan_cleanup_attempted = True
+            if ORPHAN_CLEANUP_ENABLED:
+                try:
+                    result = await cleanup_orphan_remotes(
+                        self.bridge,
+                        HISTORY_DIR,
+                        grace_seconds=ORPHAN_CLEANUP_GRACE_SECONDS,
+                    )
+                    if result["chats"] or result["characters"]:
+                        logger.info(
+                            "[CLEANUP] Orphan remote dihapus: %d chat, %d karakter.",
+                            len(result["chats"]),
+                            len(result["characters"]),
+                        )
+                except Exception as exc:
+                    logger.warning("[CLEANUP] Gagal bersihkan orphan remote: %s", exc)
 
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or self.user is None:

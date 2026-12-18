@@ -29,7 +29,10 @@ def build_help_embed() -> discord.Embed:
         value=(
             "**`!ooc <tanya>`** — Ngobrol di luar karakter (Out Of Character)\n"
             "**`!scene <latar>`** — Ubah lokasi atau suasana cerita\n"
-            "**`!timeskip <waktu>`** — Lompat waktu cerita (misal *besok pagi*)\n\u200b"
+            "**`!timeskip <waktu>`** — Lompat waktu cerita (misal *besok pagi*)\n"
+            "**`!regenerate`** — Buat ulang balasan karakter terakhir\n"
+            "**`!continue [arahan]`** — Lanjutkan balasan terakhir yang terpotong\n"
+            "**`!edit <teks>`** — Ganti teks balasan karakter terakhir\n\u200b"
         ),
         inline=False,
     )
@@ -57,7 +60,8 @@ def build_help_embed() -> discord.Embed:
     embed.set_footer(
         text=(
             "Tips: mention/reply karakter untuk memilih; tanpa mention = karakter utama. "
-            "Trigger nama juga bisa dipakai untuk aksi RP."
+            "Trigger nama juga bisa dipakai untuk aksi RP. Karakter lain di channel saling "
+            "menyadari dan bisa bereaksi bila namanya disebut."
         )
     )
     return embed

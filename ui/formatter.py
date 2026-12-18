@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 import discord
 
@@ -114,28 +115,53 @@ def format_rp_lines(raw_text: str, mode: str) -> list[str]:
     return lines
 
 
-async def send_formatted_reply(message: discord.Message, raw_text: str) -> None:
+def build_formatted_payloads(raw_text: str) -> list[dict[str, Any]]:
+    """Bangun payload reply/edit sesuai style.txt (content atau embed)."""
     cfg = load_style_config()
     mode = cfg.get("mode", "blockquote")
+    payloads: list[dict[str, Any]] = []
 
     if re.match(r"^\(?\[?OOC\b", raw_text.strip(), flags=re.IGNORECASE):
         for chunk in _chunk_lines(raw_text.strip().splitlines(), 1950):
-            await message.reply(chunk)
-        return
+            payloads.append({"content": chunk})
+        return payloads
 
     lines = format_rp_lines(raw_text, mode)
 
     if mode == "embed":
         color_val = get_embed_color()
         for chunk in _chunk_lines(lines, 3900):
-            embed = discord.Embed(description=chunk, color=color_val)
-            await message.reply(embed=embed)
-        return
+            payloads.append({"embed": discord.Embed(description=chunk, color=color_val)})
+        return payloads
 
     if mode == "ansi":
         for chunk in _chunk_lines(lines, 1900):
-            await message.reply(f"```ansi\n{chunk}\n```")
-        return
+            payloads.append({"content": f"```ansi\n{chunk}\n```"})
+        return payloads
 
     for chunk in _chunk_lines(lines, 1950):
-        await message.reply(chunk)
+        payloads.append({"content": chunk})
+    return payloads
+
+
+async def send_formatted_reply(message: discord.Message, raw_text: str):
+    sent = None
+    for payload in build_formatted_payloads(raw_text):
+        if "embed" in payload:
+            sent = await message.reply(embed=payload["embed"])
+        else:
+            sent = await message.reply(payload["content"])
+    return sent
+
+
+async def edit_formatted_message(target: discord.Message, raw_text: str) -> bool:
+    """Edit satu pesan Discord dengan hasil format; False jika butuh >1 chunk."""
+    payloads = build_formatted_payloads(raw_text)
+    if len(payloads) != 1:
+        return False
+    payload = payloads[0]
+    if "embed" in payload:
+        await target.edit(content=None, embed=payload["embed"])
+    else:
+        await target.edit(content=payload["content"], embed=None)
+    return True

@@ -160,3 +160,91 @@ async def test_generate_balasan_mengambil_pesan_terakhir():
         await client.tutup()
 
     assert reply == "balasan baru"
+
+async def test_generate_balasan_stream_mengirim_token_dan_mengembalikan_hasil_done():
+    tokens = []
+    body_seen = []
+
+    async def on_token(text):
+        tokens.append(text)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body_seen.append(_json_body(request))
+        events = [
+            {"type": "token", "text": "Ha"},
+            {"type": "token", "text": "lo!"},
+            {
+                "type": "done",
+                "raw_text": "[[Seika]]: Halo!",
+                "messages": [{"content": "Halo!"}],
+            },
+        ]
+        raw = "".join(f"data: {json.dumps(e)}\n\n" for e in events)
+        return httpx.Response(
+            200,
+            text=raw,
+            headers={"content-type": "text/event-stream"},
+        )
+
+    client = _make_client(handler)
+    try:
+        result = await client.generate_balasan_stream(
+            "chat_1",
+            "Seika",
+            extra_instruction="Konteks grup",
+            on_token=on_token,
+        )
+    finally:
+        await client.tutup()
+
+    assert result == "Halo!"
+    assert tokens == ["Ha", "lo!"]
+    assert body_seen == [
+        {
+            "num_messages": 1,
+            "speaker": "Seika",
+            "extra_instruction": "Konteks grup",
+        }
+    ]
+
+
+async def test_generate_balasan_stream_mengangkat_error_event():
+    from core.bridge_client import BridgeGenerationError
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raw = (
+            'data: {"type":"error","detail":"sibuk","code":"too_many_requests"}\n\n'
+        )
+        return httpx.Response(200, text=raw)
+
+    client = _make_client(handler)
+    try:
+        try:
+            await client.generate_balasan_stream("chat_1", "Seika")
+        except BridgeGenerationError as exc:
+            assert "sibuk" in str(exc)
+            assert exc.status_code == 429
+        else:
+            raise AssertionError("BridgeGenerationError tidak diangkat")
+    finally:
+        await client.tutup()
+
+
+async def test_ambil_chat_dan_daftar_pesan():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/chats/chat_1":
+            return httpx.Response(200, json={"id": "chat_1", "title": "Discord-Seika"})
+        return httpx.Response(
+            200,
+            json=[{"id": "m1", "role": "assistant", "content": "hai"}],
+        )
+
+    client = _make_client(handler)
+    try:
+        chat = await client.ambil_chat("chat_1")
+        messages = await client.daftar_pesan("chat_1", limit=10)
+    finally:
+        await client.tutup()
+
+    assert chat == {"id": "chat_1", "title": "Discord-Seika"}
+    assert messages == [{"id": "m1", "role": "assistant", "content": "hai"}]

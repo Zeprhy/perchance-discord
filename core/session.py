@@ -290,3 +290,193 @@ class CharacterSession:
         if not chat:
             return []
         return await self.bridge.ambil_pesan_terakhir(chat, limit=limit)
+
+    @staticmethod
+    def _index_balasan_terakhir(messages: list[dict[str, Any]]) -> Optional[int]:
+        for index in range(len(messages) - 1, -1, -1):
+            if messages[index].get("role") == "assistant":
+                return index
+        return None
+
+    async def _buat_chat_klon(
+        self,
+        meta: dict[str, Any],
+        messages: list[dict[str, Any]],
+    ) -> str:
+        char_ids = meta.get("character_ids") or []
+        remote = self.remote_char_id or (char_ids[0] if char_ids else None)
+        if not remote:
+            raise RuntimeError("remote character tidak tersedia untuk kloning chat")
+
+        new_chat = await self.bridge.buat_chat(
+            remote,
+            str(meta.get("title") or f"{CHAT_TITLE_PREFIX}{self.card['name']}"),
+            str(meta.get("user_name") or "User"),
+            settings=meta.get("settings") or CHAT_SETTINGS,
+            include_greetings=False,
+        )
+        try:
+            memory = str(meta.get("memory") or "").strip()
+            if memory:
+                await self.bridge.simpan_memori(new_chat, memory)
+            for message in messages:
+                content = str(message.get("content") or "").strip()
+                if not content:
+                    continue
+                await self.bridge.kirim_pesan_mentah(
+                    new_chat,
+                    str(message.get("role") or "user"),
+                    content,
+                    speaker=message.get("speaker") or None,
+                )
+            return new_chat
+        except BaseException:
+            await self._hapus_chat_aman(new_chat)
+            raise
+
+    async def _hapus_chat_aman(self, chat_id: Optional[str]) -> None:
+        if not chat_id:
+            return
+        try:
+            await self.bridge.hapus_chat(chat_id)
+        except httpx.HTTPError as exc:
+            logger.warning("[CLEANUP %s] Gagal hapus chat %s: %s", self.char_id, chat_id, exc)
+
+    async def _ganti_chat_lama(self, old_chat: Optional[str], new_chat: str) -> None:
+        self.state["chat_id"] = new_chat
+        self.state["settings_version"] = CHAT_SETTINGS_VERSION
+        self._save()
+        if old_chat and old_chat != new_chat:
+            await self._hapus_chat_aman(old_chat)
+
+    async def regenerate_last(
+        self,
+        user_name: str,
+        user_persona: str,
+        extra_instruction: str = "",
+    ) -> Optional[str]:
+        """Buat ulang balasan assistant terakhir dengan histori sebelumnya."""
+        await self.ensure_ready(user_name, user_persona)
+        async with self._lock:
+            chat = self.state.get("chat_id")
+            if not chat:
+                return None
+            meta = await self.bridge.ambil_chat(chat)
+            if not meta:
+                return None
+            messages = await self.bridge.daftar_pesan(chat, limit=200)
+            last_index = self._index_balasan_terakhir(messages)
+            if last_index is None:
+                return None
+
+            remaining = messages[:last_index] + messages[last_index + 1 :]
+            new_chat = await self._buat_chat_klon(meta, remaining)
+            try:
+                balasan = await self.bridge.generate_balasan(
+                    new_chat, self.card["name"], extra_instruction=extra_instruction
+                )
+            except BaseException:
+                await self._hapus_chat_aman(new_chat)
+                raise
+            await self._ganti_chat_lama(chat, new_chat)
+            return (balasan or "").strip()
+
+    async def continue_last(
+        self,
+        user_name: str,
+        user_persona: str,
+        instruction: str = "",
+    ) -> Optional[tuple[str, str]]:
+        """Lanjutkan balasan terakhir; kembalikan (teks_lama, teks_gabungan)."""
+        await self.ensure_ready(user_name, user_persona)
+        async with self._lock:
+            chat = self.state.get("chat_id")
+            if not chat:
+                return None
+            messages = await self.bridge.daftar_pesan(chat, limit=200)
+            last_index = self._index_balasan_terakhir(messages)
+            if last_index is None:
+                return None
+            old_content = str(messages[last_index].get("content") or "").strip()
+            old_id = messages[last_index].get("id")
+
+            extra = (
+                "Lanjutkan pesan terakhirmu yang mungkin terpotong. Tulis HANYA lanjutan "
+                "teksnya mulai tepat setelah kalimat terakhir, tanpa mengulang bagian yang "
+                "sudah ada dan tanpa membuka pesan baru."
+            )
+            if instruction.strip():
+                extra += f" Arahan tambahan: {instruction.strip()}"
+
+            continuation = (
+                await self.bridge.generate_balasan(
+                    chat, self.card["name"], extra_instruction=extra
+                )
+            ).strip()
+            if not continuation:
+                return old_content, old_content
+
+            merged = f"{old_content}\n{continuation}".strip() if old_content else continuation
+
+            # Rapikan histori remote: gabungkan dua pesan assistant menjadi satu.
+            try:
+                meta = await self.bridge.ambil_chat(chat)
+                after_messages = await self.bridge.daftar_pesan(chat, limit=200)
+                new_last = self._index_balasan_terakhir(after_messages)
+                if meta and new_last is not None and new_last != last_index:
+                    target_index = None
+                    if old_id:
+                        for j, message in enumerate(after_messages):
+                            if message.get("id") == old_id:
+                                target_index = j
+                                break
+                    if target_index is None and last_index < len(after_messages):
+                        if after_messages[last_index].get("role") == "assistant":
+                            target_index = last_index
+                    if target_index is not None:
+                        cleaned: list[dict[str, Any]] = []
+                        for j, message in enumerate(after_messages):
+                            if j == new_last:
+                                continue
+                            if j == target_index:
+                                message = {**message, "content": merged}
+                            cleaned.append(message)
+                        new_chat = await self._buat_chat_klon(meta, cleaned)
+                        await self._ganti_chat_lama(chat, new_chat)
+            except Exception as exc:
+                logger.warning(
+                    "[CONTINUE %s] Gagal merapikan histori remote: %s", self.char_id, exc
+                )
+
+            return old_content, merged
+
+    async def edit_last(
+        self,
+        user_name: str,
+        user_persona: str,
+        new_text: str,
+    ) -> bool:
+        """Ganti teks balasan assistant terakhir di histori remote."""
+        new_text = (new_text or "").strip()
+        if not new_text:
+            return False
+        await self.ensure_ready(user_name, user_persona)
+        async with self._lock:
+            chat = self.state.get("chat_id")
+            if not chat:
+                return False
+            meta = await self.bridge.ambil_chat(chat)
+            if not meta:
+                return False
+            messages = await self.bridge.daftar_pesan(chat, limit=200)
+            last_index = self._index_balasan_terakhir(messages)
+            if last_index is None:
+                return False
+            edited = []
+            for index, message in enumerate(messages):
+                if index == last_index:
+                    message = {**message, "content": new_text}
+                edited.append(message)
+            new_chat = await self._buat_chat_klon(meta, edited)
+            await self._ganti_chat_lama(chat, new_chat)
+            return True

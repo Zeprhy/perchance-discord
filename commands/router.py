@@ -4,6 +4,7 @@ import discord
 
 from commands.actions import handle_action_command
 from commands.images import handle_generate_image, handle_imagine
+from commands.replies import handle_continue, handle_edit, handle_regenerate
 from commands.roleplay import handle_roleplay_command
 from commands.session_commands import (
     handle_clear,
@@ -13,6 +14,12 @@ from commands.session_commands import (
     handle_reset,
     handle_sweep,
 )
+
+COMMAND_ALIASES = {
+    "!regen": "!regenerate",
+    "!ulang": "!regenerate",
+    "!lanjut": "!continue",
+}
 
 # Command global yang boleh dieksekusi semua bot (reset massal) atau hanya responder.
 GLOBAL_COMMANDS = {"!help", "!persona", "!clear", "!sweep"}
@@ -24,6 +31,9 @@ ALL_COMMANDS = GLOBAL_COMMANDS | {
     "!ooc",
     "!timeskip",
     "!scene",
+    "!regenerate",
+    "!continue",
+    "!edit",
 }
 
 
@@ -37,6 +47,7 @@ async def handle_feature_command(
     is_targeted: bool,
     is_responder: bool,
 ) -> bool:
+    cmd = COMMAND_ALIASES.get(cmd, cmd)
     if cmd not in ALL_COMMANDS:
         return await handle_action_command(
             bot=bot,
@@ -82,5 +93,11 @@ async def handle_feature_command(
         await handle_generate_image(bot, message, arg)
     elif cmd in {"!ooc", "!timeskip", "!scene"}:
         await handle_roleplay_command(bot, message, cmd, arg, user_name, user_persona)
+    elif cmd == "!regenerate":
+        await handle_regenerate(bot, message, user_name, user_persona)
+    elif cmd == "!continue":
+        await handle_continue(bot, message, arg, user_name, user_persona)
+    elif cmd == "!edit":
+        await handle_edit(bot, message, arg, user_name, user_persona)
 
     return True

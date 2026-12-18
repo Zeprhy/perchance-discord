@@ -50,11 +50,31 @@ def env_float(name: str, default: float) -> float:
         return default
 
 
+def env_bool(name: str, default: bool) -> bool:
+    raw = env_str(name, "")
+    if not raw:
+        return default
+    return raw.lower() not in {"0", "false", "no", "off"}
+
+
 PERCHANCE_API_URL = env_str("PERCHANCE_API_URL", "http://127.0.0.1:8000")
 PERCHANCE_BEARER_TOKEN = env_str("PERCHANCE_BEARER_TOKEN", "")
 PERCHANCE_CDP_URL = env_str("PERCHANCE_CDP_URL", "http://127.0.0.1:9222").rstrip("/")
 HTTP_TIMEOUT_SECONDS = env_float("PERCHANCE_HTTP_TIMEOUT", 300.0)
 BRIDGE_STARTUP_WAIT_SECONDS = env_int("BRIDGE_STARTUP_WAIT", 90)
+
+# Streaming balasan via /generate/stream (preview live di Discord lalu diformat).
+STREAM_REPLIES = env_bool("STREAM_REPLIES", True)
+
+# Group RP antar-karakter: konteks lintas bot + reaksi berantai saat nama disebut.
+GROUP_RP_ENABLED = env_bool("GROUP_RP_ENABLED", True)
+GROUP_CHAIN_MAX_DEPTH = env_int("GROUP_CHAIN_MAX_DEPTH", 2)
+GROUP_MAX_TARGETS_PER_REPLY = env_int("GROUP_MAX_TARGETS_PER_REPLY", 2)
+GROUP_REACTION_COOLDOWN = env_float("GROUP_REACTION_COOLDOWN", 12.0)
+
+# Pembersihan karakter/chat remote yatim di bridge saat bot utama startup.
+ORPHAN_CLEANUP_ENABLED = env_bool("ORPHAN_CLEANUP_ENABLED", True)
+ORPHAN_CLEANUP_GRACE_SECONDS = env_int("ORPHAN_CLEANUP_GRACE_SECONDS", 60)
 
 DEFAULT_USER_NAME = env_str("DEFAULT_USER_NAME", "User") or "User"
 DEFAULT_USER_PERSONA = env_str("DEFAULT_USER_PERSONA", "")
