@@ -1,3 +1,4 @@
+import ctypes
 import json
 import os
 import queue
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -13,7 +15,6 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 BRIDGE_DIR = BASE_DIR / "bridge"
 HEALTH_URL = "http://127.0.0.1:8000/v1/health"
-
 
 def resolve_python_exe() -> str:
     env_py = os.environ.get("BOT_PYTHON_EXE")
@@ -71,7 +72,7 @@ class BotMonitorGUI:
         self.root.resizable(False, False)
         self.root.attributes("-topmost", True)
 
-        self.procs: list[subprocess.Popen] = []
+        self.procs: list[subprocess.Popen | None] = []
         self.queues: list[queue.Queue[str]] = []
         self.log_buffers: list[list[str]] = []
         self.log_windows: dict[int, tk.Toplevel] = {}
@@ -120,21 +121,25 @@ class BotMonitorGUI:
             self.queues.append(q)
             self.log_buffers.append([])
 
-            proc = subprocess.Popen(
-                cfg["cmd"],
-                cwd=str(cfg.get("cwd", BASE_DIR)),
-                env=child_env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                creationflags=creation_flags,
-            )
-            self.procs.append(proc)
-
-            threading.Thread(target=self._reader_thread, args=(proc, q), daemon=True).start()
+            try:
+                proc = subprocess.Popen(
+                    cfg["cmd"],
+                    cwd=str(cfg.get("cwd", BASE_DIR)),
+                    env=child_env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    creationflags=creation_flags,
+                )
+                self.procs.append(proc)
+                threading.Thread(target=self._reader_thread, args=(proc, q), daemon=True).start()
+            except Exception as exc:
+                self.procs.append(None)
+                q.put(f"[ERROR STARTUP] {type(exc).__name__}: {exc}\n")
+                self._set_state(idx, "disconnect")
 
             tk.Button(
                 root,
@@ -223,7 +228,7 @@ class BotMonitorGUI:
         markers = CMD_CONFIGS[idx].get("ready_markers", ())
         if any(marker in line for marker in markers):
             self._set_state(idx, "connected")
-            if idx == 0:  # Otomatis cek /v1/health saat API server siap
+            if idx == 0:
                 self.root.after(500, self.check_server_health)
 
     def open_cmd_view(self, idx: int, title: str):
@@ -250,7 +255,7 @@ class BotMonitorGUI:
             return
 
         for idx, proc in enumerate(self.procs):
-            if proc.poll() is not None and self.states[idx] != "disconnect":
+            if proc is not None and proc.poll() is not None and self.states[idx] != "disconnect":
                 self._set_state(idx, "disconnect")
 
         self._status_job = self.root.after(250, self.update_statuses)
@@ -302,7 +307,7 @@ class BotMonitorGUI:
             self.status_labels[idx].config(fg=STATE_COLORS["disconnect"])
 
         for proc in self.procs:
-            if proc.poll() is None:
+            if proc is not None and proc.poll() is None:
                 try:
                     subprocess.Popen(
                         ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
@@ -334,7 +339,12 @@ if __name__ == "__main__":
         app_root = tk.Tk()
         BotMonitorGUI(app_root)
         app_root.mainloop()
-    except Exception:
-        import traceback
-        (BASE_DIR / "monitor_error.log").write_text(traceback.format_exc(), encoding="utf-8")
-        raise
+    except Exception as exc:
+        err_text = traceback.format_exc()
+        (BASE_DIR / "monitor_error.log").write_text(err_text, encoding="utf-8")
+        ctypes.windll.user32.MessageBoxW(
+            0,
+            f"Bot Monitor gagal dibuka:\n\n{exc}\n\nDetail tersimpan di monitor_error.log",
+            "Bot Monitor Error",
+            0x10,
+        )
