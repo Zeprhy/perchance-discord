@@ -4,3 +4,4 @@ __pycache__/
 characters/*.token
 characters/*.png
 history/
+bridge/
