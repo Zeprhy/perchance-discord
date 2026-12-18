@@ -256,7 +256,17 @@ class BotMonitorGUI:
                     except Exception:
                         pass
 
-        self.root.destroy()
+        for win in list(self.log_windows.values()):
+            try:
+                if win is not None and win.winfo_exists():
+                    win.destroy()
+            except Exception:
+                pass
+
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
