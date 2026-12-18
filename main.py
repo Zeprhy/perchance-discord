@@ -23,9 +23,10 @@ NAME_ALIASES: dict[str, list[str]] = {}
 
 
 def baca_kartu_png(png_path: str) -> dict:
-    img = Image.open(png_path)
-    img.load()
-    chara_b64 = img.info.get("chara")
+    with Image.open(png_path) as img:
+        img.load()
+        chara_b64 = img.info.get("chara")
+
     if not chara_b64:
         raise ValueError(f"File {png_path} tidak memiliki metadata kartu karakter!")
 
@@ -40,10 +41,7 @@ def baca_kartu_png(png_path: str) -> dict:
             keys = [k.strip().lower() for k in entry.get("keys", []) if k.strip()]
             content = entry.get("content", "")
             if keys and content:
-                lore_entries.append({
-                    "keys": keys,
-                    "content": content
-                })
+                lore_entries.append({"keys": keys, "content": content})
 
     return {
         "name": data.get("name", "Karakter"),
@@ -52,22 +50,9 @@ def baca_kartu_png(png_path: str) -> dict:
         "scenario": data.get("scenario", ""),
         "first_mes": data.get("first_mes", ""),
         "mes_example": data.get("mes_example", ""),
-        "lorebook": lore_entries
+        "lorebook": lore_entries,
     }
 
-def kirim_karakter_ke_bridge(char_name: str, user_name: str, existing_rules: list[str] | None = None):
-    # Pastikan variabel char_name, user_name, dan existing_rules sudah ada di sini
-    global_prompt = load_global_system_prompt(char_name=char_name, user_name=user_name)
-    rules_final = merge_rules(existing_rules, global_prompt)
-
-    payload = {
-        "name": char_name,
-        "strict_rules": rules_final,  # <-- rules_final dipakai di sini
-    }
-
-    # Baru setelah ini payload dikirim ke http://127.0.0.1:8000/v1/characters
-    response = requests.post("http://127.0.0.1:8000/v1/characters", json=payload, timeout=15)
-    return response
 
 def ganti_placeholder(teks: str, char_name: str) -> str:
     return (
@@ -77,7 +62,7 @@ def ganti_placeholder(teks: str, char_name: str) -> str:
     )
 
 
-def susun_instruction_dan_lore(char_data: dict, pesan_terbaru: str) -> tuple[str, list[dict]]:
+def susun_instruction(char_data: dict) -> str:
     char_name = char_data["name"]
     bagian = []
 
@@ -89,32 +74,21 @@ def susun_instruction_dan_lore(char_data: dict, pesan_terbaru: str) -> tuple[str
     if char_data["mes_example"]:
         bagian.append(f"Contoh Gaya Bicara:\n{char_data['mes_example']}")
 
-    instruction = ganti_placeholder("\n\n".join(bagian), char_name)
-
-    pesan_lower = pesan_terbaru.lower()
-    lore_aktif = []
-    for entry in char_data["lorebook"]:
-        if any(k in pesan_lower for k in entry["keys"]):
-            sig = "|".join(sorted(entry["keys"])) + "::" + entry["content"]
-            lore_aktif.append({
-                "sig": sig,
-                "keys": entry["keys"],
-                "content": ganti_placeholder(entry["content"], char_name),
-                "position": "before"
-            })
-
-    return instruction, lore_aktif
+    return ganti_placeholder("\n\n".join(bagian), char_name)
 
 
-def cocok_trigger_nama(teks: str, daftar_nama: list[str]) -> bool:
-    for nama in daftar_nama:
-        bersih = nama.strip()
-        if not bersih:
-            continue
-        pola = rf"\b{re.escape(bersih)}\b"
-        if re.search(pola, teks, flags=re.IGNORECASE):
-            return True
-    return False
+def siapkan_semua_lore(char_data: dict) -> list[dict]:
+    char_name = char_data["name"]
+    hasil = []
+    for entry in char_data.get("lorebook", []):
+        sig = "|".join(sorted(entry["keys"])) + "::" + entry["content"]
+        hasil.append({
+            "sig": sig,
+            "keys": entry["keys"],
+            "content": ganti_placeholder(entry["content"], char_name),
+            "position": "before",
+        })
+    return hasil
 
 
 class PerchanceBridgeClient:
@@ -123,7 +97,11 @@ class PerchanceBridgeClient:
         headers = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        self.client = httpx.AsyncClient(base_url=self.base_url, headers=headers, timeout=240.0)
+        self.client = httpx.AsyncClient(
+            base_url=self.base_url,
+            headers=headers,
+            timeout=httpx.Timeout(240.0, connect=10.0),
+        )
 
     async def buat_karakter(self, char_data: dict, instruction: str) -> str:
         char_name = char_data["name"]
@@ -144,7 +122,7 @@ class PerchanceBridgeClient:
             "instruction": instruction,
             "reminder": reminder_teks,
             "greeting": greeting,
-            "strict_rules": rules_final
+            "strict_rules": rules_final,
         }
         res = await self.client.post("/v1/characters", json=payload)
         res.raise_for_status()
@@ -155,7 +133,7 @@ class PerchanceBridgeClient:
             payload = {
                 "keys": item["keys"],
                 "content": item["content"],
-                "position": item.get("position", "before")
+                "position": item.get("position", "before"),
             }
             res = await self.client.post(f"/v1/characters/{remote_char_id}/lore", json=payload)
             res.raise_for_status()
@@ -164,7 +142,7 @@ class PerchanceBridgeClient:
         payload = {
             "title": title,
             "character_ids": [remote_char_id],
-            "user_name": USER_NAME
+            "user_name": USER_NAME,
         }
         res = await self.client.post("/v1/chats", json=payload)
         res.raise_for_status()
@@ -173,13 +151,13 @@ class PerchanceBridgeClient:
     async def kirim_pesan_dan_generate(self, chat_id: str, char_name: str, teks_user: str) -> str:
         msg_res = await self.client.post(
             f"/v1/chats/{chat_id}/messages",
-            json={"role": "user", "name": USER_NAME, "content": teks_user}
+            json={"role": "user", "name": USER_NAME, "content": teks_user},
         )
         msg_res.raise_for_status()
 
         gen_res = await self.client.post(
             f"/v1/chats/{chat_id}/generate",
-            json={"num_messages": 1, "speaker": char_name}
+            json={"num_messages": 1, "speaker": char_name},
         )
         gen_res.raise_for_status()
         data = gen_res.json()
@@ -199,15 +177,30 @@ class PerchanceBridgeClient:
 
 
 class CharacterBot(discord.Client):
-    def __init__(self, char_id: str, char_data: dict, png_path: str, trigger_names: list[str], bridge: PerchanceBridgeClient, **kwargs):
+    def __init__(
+        self,
+        char_id: str,
+        char_data: dict,
+        png_path: str,
+        trigger_names: list[str],
+        bridge: PerchanceBridgeClient,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
         self.char_id = char_id
         self.char_data = char_data
         self.png_path = png_path
         self.trigger_names = trigger_names
+        self.trigger_patterns = [
+            re.compile(rf"\b{re.escape(n.strip())}\b", flags=re.IGNORECASE)
+            for n in trigger_names
+            if n.strip()
+        ]
+        self.all_lore = siapkan_semua_lore(char_data)
         self.bridge = bridge
         self.state_file = os.path.join(HISTORY_FOLDER, f"{char_id}_state.json")
         self.state = self.muat_state()
+        self._session_lock = asyncio.Lock()
 
     def muat_state(self) -> dict:
         if os.path.exists(self.state_file):
@@ -221,36 +214,46 @@ class CharacterBot(discord.Client):
         with open(self.state_file, "w", encoding="utf-8") as f:
             json.dump(self.state, f, ensure_ascii=False, indent=2)
 
-    async def pastikan_sesi_bridge(self, pesan_terbaru: str) -> str:
-        instruction, lore_aktif = susun_instruction_dan_lore(self.char_data, pesan_terbaru)
+    def cocok_trigger_nama(self, teks: str) -> bool:
+        return any(p.search(teks) for p in self.trigger_patterns)
 
-        if not self.state.get("remote_char_id"):
-            remote_char_id = await self.bridge.buat_karakter(self.char_data, instruction)
-            self.state["remote_char_id"] = remote_char_id
+    async def pastikan_sesi_bridge(self) -> str:
+        async with self._session_lock:
+            if not self.state.get("remote_char_id"):
+                instruction = susun_instruction(self.char_data)
+                remote_char_id = await self.bridge.buat_karakter(self.char_data, instruction)
+                self.state["remote_char_id"] = remote_char_id
+                self.state["synced_lore_sigs"] = []
+                self.simpan_state()
+
+            remote_char_id = self.state["remote_char_id"]
+            synced_set = set(self.state.get("synced_lore_sigs", []))
+            lore_baru = [item for item in self.all_lore if item["sig"] not in synced_set]
+
+            if lore_baru:
+                await self.bridge.tambah_lore(remote_char_id, lore_baru)
+                for item in lore_baru:
+                    synced_set.add(item["sig"])
+                self.state["synced_lore_sigs"] = list(synced_set)
+                self.simpan_state()
+                print(f"[LORE {self.char_data['name']}] {len(lore_baru)} lore disinkronkan ke bridge.")
+
+            if not self.state.get("chat_id"):
+                chat_id = await self.bridge.buat_chat(
+                    remote_char_id,
+                    f"Discord-{self.char_data['name']}",
+                )
+                self.state["chat_id"] = chat_id
+                self.simpan_state()
+
+            return self.state["chat_id"]
+
+    async def _reset_state_remote(self) -> None:
+        async with self._session_lock:
+            self.state.pop("remote_char_id", None)
+            self.state.pop("chat_id", None)
             self.state["synced_lore_sigs"] = []
             self.simpan_state()
-
-        remote_char_id = self.state["remote_char_id"]
-        synced_set = set(self.state.get("synced_lore_sigs", []))
-        lore_baru = [item for item in lore_aktif if item["sig"] not in synced_set]
-
-        if lore_baru:
-            await self.bridge.tambah_lore(remote_char_id, lore_baru)
-            for item in lore_baru:
-                synced_set.add(item["sig"])
-                print(f"[LORE {self.char_data['name']}] Terkirim ke bridge | keys={item['keys']}")
-            self.state["synced_lore_sigs"] = list(synced_set)
-            self.simpan_state()
-
-        if not self.state.get("chat_id"):
-            chat_id = await self.bridge.buat_chat(
-                remote_char_id,
-                f"Discord-{self.char_data['name']}"
-            )
-            self.state["chat_id"] = chat_id
-            self.simpan_state()
-
-        return self.state["chat_id"]
 
     async def on_ready(self) -> None:
         jumlah_lore = len(self.char_data.get("lorebook", []))
@@ -263,23 +266,25 @@ class CharacterBot(discord.Client):
             try:
                 with open(self.png_path, "rb") as img_file:
                     await self.user.edit(avatar=img_file.read())
-                open(flag_avatar, "w").close()
+                with open(flag_avatar, "w", encoding="utf-8"):
+                    pass
                 print(f"[AVATAR] Foto profil {self.char_data['name']} berhasil dipasang!")
             except Exception as e:
                 print(f"[INFO] Lewati update avatar {self.char_data['name']}: {e}")
 
     async def on_message(self, message: discord.Message) -> None:
-        if message.author.bot:
+        if message.author.bot or self.user is None:
             return
 
         is_mentioned = self.user in message.mentions
-        is_reply = (
-            message.reference is not None
-            and isinstance(message.reference.resolved, discord.Message)
-            and message.reference.resolved.author == self.user
-        )
         is_dm = isinstance(message.channel, discord.DMChannel)
-        is_name_triggered = cocok_trigger_nama(message.content, self.trigger_names)
+        is_name_triggered = self.cocok_trigger_nama(message.content)
+
+        is_reply = False
+        if message.reference is not None:
+            ref_msg = message.reference.resolved or message.reference.cached_message
+            if isinstance(ref_msg, discord.Message) and ref_msg.author == self.user:
+                is_reply = True
 
         if not (is_mentioned or is_reply or is_dm or is_name_triggered):
             return
@@ -287,13 +292,22 @@ class CharacterBot(discord.Client):
         teks_user = re.sub(rf"<@!?{self.user.id}>", "", message.content).strip()
 
         if teks_user.lower() == "!reset":
-            if self.state.get("remote_char_id"):
-                chat_baru = await self.bridge.buat_chat(
-                    self.state["remote_char_id"],
-                    f"Discord-{self.char_data['name']}"
-                )
-                self.state["chat_id"] = chat_baru
-                self.simpan_state()
+            async with self._session_lock:
+                if self.state.get("remote_char_id"):
+                    try:
+                        chat_baru = await self.bridge.buat_chat(
+                            self.state["remote_char_id"],
+                            f"Discord-{self.char_data['name']}",
+                        )
+                        self.state["chat_id"] = chat_baru
+                    except httpx.HTTPStatusError as e:
+                        if e.response.status_code == 404:
+                            self.state.pop("remote_char_id", None)
+                            self.state.pop("chat_id", None)
+                            self.state["synced_lore_sigs"] = []
+                        else:
+                            raise
+                    self.simpan_state()
             await message.reply(f"*Ingatan obrolan {self.char_data['name']} telah di-reset.*")
             return
 
@@ -302,19 +316,40 @@ class CharacterBot(discord.Client):
 
         async with message.channel.typing():
             try:
-                chat_id = await self.pastikan_sesi_bridge(teks_user)
-                balasan = await self.bridge.kirim_pesan_dan_generate(
-                    chat_id=chat_id,
-                    char_name=self.char_data["name"],
-                    teks_user=teks_user
-                )
+                chat_id = await self.pastikan_sesi_bridge()
+                try:
+                    balasan = await self.bridge.kirim_pesan_dan_generate(
+                        chat_id=chat_id,
+                        char_name=self.char_data["name"],
+                        teks_user=teks_user,
+                    )
+                except httpx.HTTPStatusError as e:
+                    # Jika DB bridge baru di-reset (404), buat ulang sesi otomatis 1x
+                    if e.response.status_code == 404:
+                        await self._reset_state_remote()
+                        chat_id = await self.pastikan_sesi_bridge()
+                        balasan = await self.bridge.kirim_pesan_dan_generate(
+                            chat_id=chat_id,
+                            char_name=self.char_data["name"],
+                            teks_user=teks_user,
+                        )
+                    else:
+                        raise
+
                 if not balasan:
                     balasan = "*(Tidak ada balasan teks yang diterima dari server bridge.)*"
                 for i in range(0, len(balasan), 1950):
                     await message.reply(balasan[i:i + 1950])
-            except Exception as e:
-                print(f"[ERROR {self.char_data['name']}]: {e}")
+            except httpx.HTTPStatusError as e:
+                body = e.response.text[:300]
+                print(f"[HTTP ERROR {self.char_data['name']}]: {e.response.status_code} -> {body}")
+                await message.reply(f"*(Bridge mengembalikan status {e.response.status_code}.)*")
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                print(f"[CONN ERROR {self.char_data['name']}]: {repr(e)}")
                 await message.reply("*(Gagal terhubung ke server perchance-chat-api di port 8000. Pastikan servernya aktif.)*")
+            except Exception as e:
+                print(f"[ERROR {self.char_data['name']}]: {type(e).__name__}: {e}")
+                await message.reply(f"*(Error saat memproses balasan: {type(e).__name__})*")
 
 
 async def main() -> None:
@@ -351,7 +386,7 @@ async def main() -> None:
                 png_path=png_path,
                 trigger_names=trigger_names,
                 bridge=bridge,
-                intents=intents
+                intents=intents,
             )
             tasks.append(bot.start(token))
 
@@ -361,7 +396,10 @@ async def main() -> None:
         return
 
     try:
-        await asyncio.gather(*tasks)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for res in results:
+            if isinstance(res, Exception):
+                print(f"[BOT ERROR] {type(res).__name__}: {res}")
     finally:
         await bridge.tutup()
 

@@ -1,0 +1,11 @@
+# Baris diawali "#" adalah komentar (diabaikan)
+# Format per karakter (cocokkan dengan nama file .png tanpa ekstensi, atau nama asli karakter):
+# nama_karakter = panggil1, panggil2, panggil3
+
+Yumenoki Seika= seika, mbak seika, kak seika, seika-san
+
+# Contoh jika ada bot lain:
+# bocchi = bocchi, hitori, gotoh
+
+# Jika ingin trigger berlaku untuk SEMUA karakter, pakai "*" atau tulis tanpa "=":
+# * = halo semua, kumpul

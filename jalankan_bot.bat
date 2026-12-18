@@ -1,11 +1,10 @@
 @echo off
 title Launcher Bot Perchance RP
-set "PY_DIR=C:\SoftwareTambahanGw\Phyton"
-set "PYW_EXE=%PY_DIR%\pythonw.exe"
-set "PY_EXE=%PY_DIR%\python.exe"
-
-if not exist "%PYW_EXE%" set "PYW_EXE=%PY_EXE%"
-
-echo Menyalakan Bot Monitor...
-start "" "%PYW_EXE%" "%~dp0bot_monitor.py"
-exit
+call "%~dp0start_rp.bat"
+if errorlevel 1 (
+    echo.
+    echo [ERROR] Gagal menjalankan sistem bot. Cek pesan di atas.
+    pause
+    exit /b 1
+)
+exit /b 0
