@@ -5,9 +5,9 @@ import base64
 import asyncio
 import httpx
 import discord
-from design.rp_formatter import send_formatted_reply
-
 from PIL import Image
+from design.rp_formatter import send_formatted_reply
+from feature.chat_commands import handle_feature_command
 from prompt_loader import (
     TRIGGER_PATH,
     load_global_system_prompt,
@@ -191,6 +191,35 @@ class PerchanceBridgeClient:
 
         return str(data).strip()
 
+    async def hapus_chat(self, chat_id: str) -> None:
+        res = await self.client.delete(f"/v1/chats/{chat_id}")
+        if res.status_code != 404:
+            res.raise_for_status()
+
+    async def ambil_dan_ringkas_memori(self, chat_id: str) -> str:
+        try:
+            await self.client.post(f"/v1/chats/{chat_id}/memory/summarize", json={})
+        except httpx.HTTPError:
+            pass
+
+        try:
+            res = await self.client.get(f"/v1/chats/{chat_id}")
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, dict):
+                    return (data.get("memory") or "").strip()
+        except httpx.HTTPError:
+            pass
+        return ""
+
+    async def simpan_memori(self, chat_id: str, memory_text: str) -> None:
+        if not memory_text:
+            return
+        res = await self.client.put(f"/v1/chats/{chat_id}/memory", json={"memory": memory_text})
+        if res.status_code in (400, 422):
+            res = await self.client.put(f"/v1/chats/{chat_id}/memory", json={"text": memory_text})
+        res.raise_for_status()
+
     async def tutup(self) -> None:
         await self.client.aclose()
 
@@ -203,6 +232,7 @@ class CharacterBot(discord.Client):
         png_path: str,
         base_triggers: list[str],
         bridge: PerchanceBridgeClient,
+        is_primary: bool = False,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -211,6 +241,7 @@ class CharacterBot(discord.Client):
         self.png_path = png_path
         self.base_triggers = base_triggers
         self.bridge = bridge
+        self.is_primary = is_primary
         self.state_file = os.path.join(HISTORY_FOLDER, f"{char_id}_state.json")
         self.state = self.muat_state()
         self._session_lock = asyncio.Lock()
@@ -334,13 +365,29 @@ class CharacterBot(discord.Client):
             if isinstance(ref_msg, discord.Message) and ref_msg.author == self.user:
                 is_reply = True
 
-        if not (is_mentioned or is_reply or is_dm or is_name_triggered):
+        teks_user = re.sub(rf"<@!?{self.user.id}>", "", message.content).strip()
+        cmd = teks_user.lower()
+        is_targeted = is_mentioned or is_reply or is_dm or is_name_triggered
+
+        if cmd in ("!help", "!clear", "!sweep"):
+            if is_targeted or (not message.mentions and message.reference is None):
+                user_name, _ = load_user_persona(DEFAULT_USER_NAME, DEFAULT_USER_PERSONA)
+                await handle_feature_command(
+                    bot=self,
+                    message=message,
+                    cmd=cmd,
+                    user_name=user_name,
+                    is_targeted=is_targeted,
+                    is_primary=self.is_primary,
+                )
             return
 
-        teks_user = re.sub(rf"<@!?{self.user.id}>", "", message.content).strip()
+        if not is_targeted:
+            return
+
         user_name, user_persona = load_user_persona(DEFAULT_USER_NAME, DEFAULT_USER_PERSONA)
 
-        if teks_user.lower() == "!reset":
+        if cmd == "!reset":
             async with self._session_lock:
                 if self.state.get("remote_char_id"):
                     try:
@@ -435,6 +482,7 @@ async def main() -> None:
                 png_path=png_path,
                 base_triggers=base_triggers,
                 bridge=bridge,
+                is_primary=(len(tasks) == 0),
                 intents=intents,
             )
             tasks.append(bot.start(token))
