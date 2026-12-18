@@ -1,7 +1,17 @@
+# Python cache & environment
 __pycache__/
 *.py[cod]
+*.token
 .env
-characters/*.token
-characters/*.png
-history/
+.env.*
+!.env.example
+
+# Folder runtime & data sensitif (sesuaikan dengan proyekmu)
 bridge/
+
+# Pertahankan kerangka folder kosong saat di-clone
+characters/*
+!characters/.gitkeep
+
+history/*
+!history/.gitkeep
