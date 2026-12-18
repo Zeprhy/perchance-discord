@@ -1,0 +1,114 @@
+# Perchance Discord RP Bot
+
+Bot roleplay Discord multi-karakter yang terhubung ke server lokal `perchance-chat-api`
+(folder `bridge/`). Setiap file karakter `.png` di `characters/` dijalankan sebagai
+akun bot Discord sendiri, dengan sesi, lorebook, memori, dan persona yang tersinkron
+ke bridge.
+
+## Struktur Proyek
+
+```
+core/        Inti runtime: config, bridge client, sesi, state, routing, prompt, logging
+commands/    Handler perintah: router, aksi, roleplay, gambar, sesi/memori, persona
+ui/          Format balasan RP, embed bantuan, style.txt
+tools/       GUI Bot Monitor (startup terurut, auto-restart, log harian)
+behaviour/   GlobalSystemPrompt.txt, UserPersona.txt, Trigger.txt
+characters/  File kartu karakter (*.png) dan token bot (*.token)
+history/     State runtime per karakter (*_state.json, flag avatar)
+logs/        Log runtime bot.log dan monitor-YYYYMMDD.log
+bridge/      Server lokal perchance-chat-api (tidak di-commit ke git)
+tests/       Unit test
+main.py          Entry point bot Discord
+bot_monitor.py   Entry point GUI Bot Monitor
+```
+
+## Kebutuhan
+
+- Windows 10/11
+- Python 3.11+ (disarankan sesuai versi di `requirements.txt`)
+- Server bridge lokal di `bridge/` beserta dependensinya (sudah termasuk di `requirements.txt`)
+- Edge/Chrome dengan CDP aktif di port `9222` untuk verifikasi/generasi Perchance
+- File karakter `characters/<id>.png` dan `characters/<id>.token`
+
+## Setup
+
+1. Jalankan `setup_env.bat` (membuat folder runtime dan memasang `requirements.txt`).
+2. Siapkan folder `bridge/` berisi server `perchance-chat-api` dan file `bridge/.env`
+   (contoh: `ACC_CHROME_CDP_URL=http://127.0.0.1:9222`, `ACC_IMAGE_PROVIDER=perchance`).
+3. Salin kartu karakter `.png` dan token bot `.token` ke `characters/`.
+4. Opsional: salin `.env.example` menjadi `.env` lalu sesuaikan nilainya bila perlu.
+5. Jalankan `start_rp.bat` (membuka Edge CDP lalu Bot Monitor) atau langsung
+   `python bot_monitor.py`.
+
+Bot Monitor akan menyalakan bridge, menunggu `/v1/health`, lalu menyalakan bot Discord.
+Bridge juga bisa dijalankan manual dari folder `bridge/`:
+
+```
+python -m uvicorn perchance_chat_api.main:app --host 127.0.0.1 --port 8000
+```
+
+## Konfigurasi Environment
+
+Semua opsional; dibaca dari environment atau file `.env` di root proyek:
+
+| Variabel | Default | Keterangan |
+| --- | --- | --- |
+| `PERCHANCE_API_URL` | `http://127.0.0.1:8000` | URL server bridge |
+| `PERCHANCE_BEARER_TOKEN` | kosong | Samakan dengan `ACC_API_KEY` bridge bila diisi |
+| `PERCHANCE_CDP_URL` | `http://127.0.0.1:9222` | CDP browser untuk preflight startup |
+| `PERCHANCE_HTTP_TIMEOUT` | `300` | Timeout request bot ke bridge (detik) |
+| `BRIDGE_STARTUP_WAIT` | `90` | Batas tunggu health bridge saat startup (detik) |
+| `DEFAULT_USER_NAME` | `User` | Nama user default bila `UserPersona.txt` kosong |
+| `DEFAULT_USER_PERSONA` | kosong | Deskripsi user default |
+
+## Perintah Discord
+
+- `!help` — daftar perintah.
+- `!persona [nama | deskripsi]` — lihat/ubah persona user. Perubahan membuat sesi remote
+  karakter dibuat ulang dan sesi remote lama dibersihkan.
+- `!profile` — profil karakter, trigger, dan memori aktif.
+- `!ooc <tanya>` / `!scene <latar>` / `!timeskip <waktu>` — kontrol roleplay.
+- `!imagine` — ilustrasi kejadian RP saat ini.
+- `!generate_image <prompt>` — gambar custom (tidak mengotori riwayat RP).
+- `!reset` — reset obrolan karakter terpilih (chat Discord tetap ada).
+- `!sweep` — reset chat & ringkas memori **semua karakter**; chat Discord dibersihkan
+  sekali oleh responder.
+- `!clear` — hapus seluruh riwayat & memori **semua karakter**; chat Discord dibersihkan
+  sekali oleh responder.
+- Aksi: `!hug`, `!give <hadiah>`, `!pat`, `!massage`, `!kiss`, `!spank`, `!squeeze`, `!kick`
+  (bisa dengan `prompt: ...`).
+
+Aturan pemilihan responder: DM ke bot selalu dijawab bot penerima; mention beberapa bot
+dipilih ID bot terkecil; reply ke bot dijawab bot yang di-reply; tanpa keduanya dipakai
+karakter utama (urutan file di `characters/`). Aksi dengan `@mention` ganda juga hanya
+diekspos oleh responder.
+
+## Pengujian
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+Atau jalankan `pytest` langsung dari root proyek.
+
+## Catatan Operasional
+
+- State per karakter disimpan atomik di `history/<id>_state.json`. File korup otomatis
+  dibackup menjadi `*.corrupt-<timestamp>` lalu state direset.
+- Pengaturan chat yang dibuat/dimigrasikan otomatis: `num_messages=1`,
+  `max_context_messages=30`, `top_n_lore=6`, `include_memory=True`, `include_lore=True`,
+  `auto_memory=True`, `auto_memory_every=24`.
+- Endpoint memori bridge yang dipakai adalah `PATCH /v1/chats/{id}` (field `memory`),
+  karena `PUT /v1/chats/{id}/memory` bridge membaca query parameter sehingga JSON body
+  menghasilkan 422.
+- Gambar memakai `POST /v1/chats/{id}/images` dengan `as_message=false` agar tidak
+  mengotori riwayat percakapan RP.
+- Persona, trigger, dan `ui/style.txt` di-cache berdasarkan mtime file sehingga tidak
+  dibaca ulang setiap pesan.
+- Bot Monitor menulis log ke `logs/monitor-YYYYMMDD.log`; bot menulis ke `logs/bot.log`.
+  Auto-restart monitor memakai backoff 3s, 10s, 30s (maksimal 3 kali per 5 menit) dan
+  tersedia tombol restart manual per proses.
+- Jika bridge membalas 404 saat sesi dipakai, bot membersihkan sesi remote, membuat sesi
+  baru, lalu mengirim ulang pesan user. Retry otomatis hanya untuk 429/502/503 saat
+  generate; timeout tidak di-retry agar tidak menggandakan aksi.

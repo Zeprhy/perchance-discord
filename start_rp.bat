@@ -74,9 +74,9 @@ echo Membersihkan sisa proses bot sebelumnya jika ada...
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($_.Name -eq 'python.exe' -or $_.Name -eq 'pythonw.exe') -and ($_.CommandLine -like '*bot_monitor.py*' -or $_.CommandLine -like '*perchance_chat_api.main:app*' -or $_.CommandLine -like '*-u main.py*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 cd /d "%ROOT_DIR%"
-"%PY_EXE%" -m py_compile "%ROOT_DIR%bot_monitor.py"
+"%PY_EXE%" -m py_compile "%ROOT_DIR%bot_monitor.py" "%ROOT_DIR%main.py" "%ROOT_DIR%tools\monitor.py"
 if errorlevel 1 (
-    echo [ERROR] bot_monitor.py mengalami error sintaks!
+    echo [ERROR] File Python mengalami error sintaks!
     "%PY_EXE%" "%ROOT_DIR%bot_monitor.py"
     exit /b 1
 )

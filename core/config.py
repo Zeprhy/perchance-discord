@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+BEHAVIOUR_DIR = BASE_DIR / "behaviour"
+CHARACTERS_DIR = BASE_DIR / "characters"
+HISTORY_DIR = BASE_DIR / "history"
+LOGS_DIR = BASE_DIR / "logs"
+UI_DIR = BASE_DIR / "ui"
+STYLE_PATH = UI_DIR / "style.txt"
+
+
+def _load_env_file(path: Path) -> None:
+    """Muat file .env sederhana tanpa dependency tambahan."""
+    if not path.exists():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        if key:
+            os.environ.setdefault(key, value)
+
+
+_load_env_file(BASE_DIR / ".env")
+
+
+def env_str(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+def env_int(name: str, default: int) -> int:
+    try:
+        return int(env_str(name, str(default)))
+    except ValueError:
+        return default
+
+
+def env_float(name: str, default: float) -> float:
+    try:
+        return float(env_str(name, str(default)))
+    except ValueError:
+        return default
+
+
+PERCHANCE_API_URL = env_str("PERCHANCE_API_URL", "http://127.0.0.1:8000")
+PERCHANCE_BEARER_TOKEN = env_str("PERCHANCE_BEARER_TOKEN", "")
+PERCHANCE_CDP_URL = env_str("PERCHANCE_CDP_URL", "http://127.0.0.1:9222").rstrip("/")
+HTTP_TIMEOUT_SECONDS = env_float("PERCHANCE_HTTP_TIMEOUT", 300.0)
+BRIDGE_STARTUP_WAIT_SECONDS = env_int("BRIDGE_STARTUP_WAIT", 90)
+
+DEFAULT_USER_NAME = env_str("DEFAULT_USER_NAME", "User") or "User"
+DEFAULT_USER_PERSONA = env_str("DEFAULT_USER_PERSONA", "")
+
+CHAT_TITLE_PREFIX = "Discord-"
+CHAT_SETTINGS: dict[str, object] = {
+    "num_messages": 1,
+    "max_context_messages": 30,
+    "top_n_lore": 6,
+    "include_memory": True,
+    "include_lore": True,
+    "auto_memory": True,
+    "auto_memory_every": 24,
+}
+CHAT_SETTINGS_VERSION = 1
+MAX_MEMORY_CHARS = 6000
+
+
+def ensure_directories() -> None:
+    HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)

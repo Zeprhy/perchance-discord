@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import re
+
 import discord
 
 # Format: "command": (butuh_item_hadiah, label_aksi, template_default)
@@ -28,11 +31,12 @@ ACTION_ALIASES: dict[str, str] = {
 }
 
 PROMPT_SPLIT_RE = re.compile(r"\bprompt\s*:\s*", flags=re.IGNORECASE)
+LEADING_MENTION_RE = re.compile(r"^(?:<@!?\d+>\s*)+")
 
 
 def _bersihkan_target_dari_arg(bot, arg: str) -> str:
-    """Jika user menulis `!give seika cookies` tanpa @mention, hapus kata trigger di awal arg."""
-    hasil = arg.strip()
+    """Buang mention target dan kata trigger di awal arg (mis. `!give @Seika cookies`)."""
+    hasil = LEADING_MENTION_RE.sub("", arg.strip()).strip()
     for name in sorted(bot.trigger_names, key=len, reverse=True):
         pola = rf"^(?<!\w){re.escape(name)}(?!\w)\s*"
         baru = re.sub(pola, "", hasil, count=1, flags=re.IGNORECASE).strip()
@@ -40,6 +44,21 @@ def _bersihkan_target_dari_arg(bot, arg: str) -> str:
             hasil = baru
             break
     return hasil
+
+
+def _has_explicit_bot_target(message: discord.Message) -> bool:
+    if any(getattr(u, "bot", False) for u in getattr(message, "mentions", []) or []):
+        return True
+    ref = getattr(message, "reference", None)
+    if ref is None:
+        return False
+    for candidate in (
+        getattr(ref, "resolved", None),
+        getattr(ref, "cached_message", None),
+    ):
+        if isinstance(candidate, discord.Message) and getattr(candidate.author, "bot", False):
+            return True
+    return False
 
 
 def _pisahkan_arg_dan_prompt(raw_arg: str) -> tuple[str, str]:
@@ -58,14 +77,18 @@ async def handle_action_command(
     user_name: str,
     user_persona: str,
     is_targeted: bool,
-    is_primary: bool,
+    is_responder: bool,
 ) -> bool:
     canonical = ACTION_ALIASES.get(cmd, cmd)
     if canonical not in ACTION_DEFS:
         return False
 
+    # Mention/reply banyak bot -> hanya responder (ID terkecil) yang mengeksekusi.
+    if _has_explicit_bot_target(message) and not is_responder:
+        return True
+
     if not is_targeted:
-        if is_primary:
+        if is_responder and not bot.is_any_character_triggered(message.content):
             contoh = f"{canonical} @nama cookies" if canonical == "!give" else f"{canonical} @nama"
             await message.reply(f"*Arahkan aksi ke karakter terlebih dahulu, contoh: `{contoh}`*")
         return True
@@ -76,18 +99,23 @@ async def handle_action_command(
 
     if needs_arg and not item_arg:
         await message.reply(
-            f"*Sebutkan hadiahnya, contoh: `{cmd} @{bot.char_data['name']} cookies` "
-            f"atau `{cmd} @{bot.char_data['name']} cookies prompt: sambil tersipu`*"
+            f"*Sebutkan hadiahnya, contoh: `{cmd} @{bot.card['name']} cookies` "
+            f"atau `{cmd} @{bot.card['name']} cookies prompt: sambil tersipu`*"
         )
         return True
 
-    char_name = bot.char_data["name"]
+    char_name = bot.card["name"]
 
     if custom_prompt:
         if canonical == "!give":
-            aksi_teks = f"{user_name} memberikan hadiah berupa '{item_arg}' kepada {char_name} (arahan aksi: {custom_prompt})."
+            aksi_teks = (
+                f"{user_name} memberikan hadiah berupa '{item_arg}' kepada {char_name} "
+                f"(arahan aksi: {custom_prompt})."
+            )
         else:
-            aksi_teks = f"{user_name} melakukan aksi {label_aksi} kepada {char_name}: {custom_prompt}."
+            aksi_teks = (
+                f"{user_name} melakukan aksi {label_aksi} kepada {char_name}: {custom_prompt}."
+            )
     else:
         aksi_teks = default_template.format(user=user_name, char=char_name, arg=item_arg)
 

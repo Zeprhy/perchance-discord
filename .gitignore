@@ -1,10 +1,16 @@
 # Python cache & environment
 __pycache__/
 *.py[cod]
+.pytest_cache/
 *.token
 .env
 .env.*
 !.env.example
+
+# Log & artefak runtime
+logs/
+monitor_error.log
+*.tmp
 
 # Folder runtime & data sensitif (sesuaikan dengan proyekmu)
 bridge/

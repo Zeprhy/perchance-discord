@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import discord
+
+from commands.actions import handle_action_command
+from commands.images import handle_generate_image, handle_imagine
+from commands.roleplay import handle_roleplay_command
+from commands.session_commands import (
+    handle_clear,
+    handle_help,
+    handle_persona,
+    handle_profile,
+    handle_reset,
+    handle_sweep,
+)
+
+# Command global yang boleh dieksekusi semua bot (reset massal) atau hanya responder.
+GLOBAL_COMMANDS = {"!help", "!persona", "!clear", "!sweep"}
+ALL_COMMANDS = GLOBAL_COMMANDS | {
+    "!reset",
+    "!profile",
+    "!imagine",
+    "!generate_image",
+    "!ooc",
+    "!timeskip",
+    "!scene",
+}
+
+
+async def handle_feature_command(
+    bot,
+    message: discord.Message,
+    cmd: str,
+    arg: str,
+    user_name: str,
+    user_persona: str,
+    is_targeted: bool,
+    is_responder: bool,
+) -> bool:
+    if cmd not in ALL_COMMANDS:
+        return await handle_action_command(
+            bot=bot,
+            message=message,
+            cmd=cmd,
+            arg=arg,
+            user_name=user_name,
+            user_persona=user_persona,
+            is_targeted=is_targeted,
+            is_responder=is_responder,
+        )
+
+    if cmd == "!help":
+        if is_responder:
+            await handle_help(message)
+        return True
+
+    if cmd == "!persona":
+        if is_responder:
+            await handle_persona(message, arg, user_name, user_persona)
+        return True
+
+    # !clear dan !sweep berlaku untuk semua karakter di channel.
+    if cmd == "!clear":
+        await handle_clear(bot, message, respond=is_responder)
+        return True
+
+    if cmd == "!sweep":
+        await handle_sweep(bot, message, user_name, respond=is_responder)
+        return True
+
+    # Command karakter hanya diproses oleh responder (target/primary).
+    if not is_responder:
+        return True
+
+    if cmd == "!reset":
+        await handle_reset(bot, message, user_name)
+    elif cmd == "!profile":
+        await handle_profile(bot, message, user_name)
+    elif cmd == "!imagine":
+        await handle_imagine(bot, message)
+    elif cmd == "!generate_image":
+        await handle_generate_image(bot, message, arg)
+    elif cmd in {"!ooc", "!timeskip", "!scene"}:
+        await handle_roleplay_command(bot, message, cmd, arg, user_name, user_persona)
+
+    return True

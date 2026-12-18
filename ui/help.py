@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import discord
-from .rp_formatter import get_embed_color
+
+from ui.formatter import get_embed_color
 
 
 def build_help_embed() -> discord.Embed:
@@ -14,9 +17,9 @@ def build_help_embed() -> discord.Embed:
         value=(
             "**`!imagine`** — Gambar otomatis kejadian & suasana saat ini\n"
             "**`!generate_image <prompt>`** — Generate gambar custom dari prompt\n"
-            "**`!sweep`** — Bersihkan chat Discord, memori AI tetap ada\n"
-            "**`!reset`** — Reset obrolan AI tanpa hapus chat Discord\n"
-            "**`!clear`** — Hapus seluruh chat Discord & reset memori AI\n\u200b"
+            "**`!sweep`** — Bersihkan chat Discord & ringkas memori semua karakter\n"
+            "**`!reset`** — Reset obrolan karakter terpilih tanpa hapus chat Discord\n"
+            "**`!clear`** — Hapus seluruh chat Discord & reset semua karakter\n\u200b"
         ),
         inline=False,
     )
@@ -51,5 +54,10 @@ def build_help_embed() -> discord.Embed:
         inline=False,
     )
 
-    embed.set_footer(text="Tips: Panggil karakter dengan @mention, reply, atau kata di Trigger.txt")
+    embed.set_footer(
+        text=(
+            "Tips: mention/reply karakter untuk memilih; tanpa mention = karakter utama. "
+            "Trigger nama juga bisa dipakai untuk aksi RP."
+        )
+    )
     return embed

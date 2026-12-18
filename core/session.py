@@ -1,0 +1,292 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any, Optional
+
+import httpx
+
+from core.bridge_client import PerchanceBridgeClient
+from core.card import (
+    card_hash as hitung_card_hash,
+    ganti_placeholder,
+    siapkan_semua_lore,
+    susun_instruction,
+)
+from core.config import CHAT_SETTINGS, CHAT_SETTINGS_VERSION, CHAT_TITLE_PREFIX
+from core.prompts import load_global_system_prompt, merge_rules
+from core.state import StateStore
+
+logger = logging.getLogger(__name__)
+
+
+class CharacterSession:
+    """Mengelola pasangan karakter + chat remote untuk satu karakter Discord."""
+
+    def __init__(
+        self,
+        char_id: str,
+        card: dict[str, Any],
+        bridge: PerchanceBridgeClient,
+        state_path,
+    ) -> None:
+        self.char_id = char_id
+        self.card = card
+        self.bridge = bridge
+        self.state_store = StateStore(state_path)
+        self.state = self.state_store.load()
+        self._lock = asyncio.Lock()
+
+    @property
+    def chat_id(self) -> Optional[str]:
+        return self.state.get("chat_id")
+
+    @property
+    def remote_char_id(self) -> Optional[str]:
+        return self.state.get("remote_char_id")
+
+    def _save(self) -> None:
+        self.state_store.save(self.state)
+
+    def _reset_remote_ids(self) -> None:
+        self.state.pop("remote_char_id", None)
+        self.state.pop("chat_id", None)
+        self.state.pop("persona_sig", None)
+        self.state.pop("card_hash", None)
+        self.state["synced_lore_sigs"] = []
+        self.state["settings_version"] = 0
+
+    @staticmethod
+    def _persona_sig(user_name: str, user_persona: str) -> str:
+        return f"{user_name}::{user_persona}"
+
+    def _character_payload(self, user_name: str, user_persona: str) -> dict[str, Any]:
+        char_name = self.card["name"]
+        instruction = susun_instruction(self.card, user_name, user_persona)
+        global_prompt = load_global_system_prompt(char_name=char_name, user_name=user_name)
+        rules_final = merge_rules([f"Tetap dalam karakter sebagai {char_name}."], global_prompt)
+
+        reminder = f"Balaslah secara natural dalam roleplay sebagai {char_name}."
+        if global_prompt:
+            reminder = f"{reminder}\n\n{global_prompt}"
+
+        greeting = (
+            ganti_placeholder(self.card["first_mes"], char_name, user_name)
+            if self.card.get("first_mes")
+            else ""
+        )
+        return {
+            "name": char_name,
+            "description": ganti_placeholder(self.card.get("description", ""), char_name, user_name),
+            "instruction": instruction,
+            "reminder": reminder,
+            "greeting": greeting,
+            "strict_rules": rules_final,
+        }
+
+    @staticmethod
+    def _lore_sig(item: dict[str, Any]) -> str:
+        keys = "|".join(sorted(str(k) for k in item.get("keys", [])))
+        return f"{keys}::{item.get('content', '')}"
+
+    async def _sync_lore(self, remote_char_id: str, user_name: str) -> bool:
+        desired = siapkan_semua_lore(self.card, user_name)
+        # Bandingkan memakai content yang sudah di-replace placeholder agar cocok
+        # dengan content yang tersimpan di bridge.
+        desired_sigs = {self._lore_sig(item) for item in desired}
+
+        # 404 dari karakter remote dibiarkan naik agar ensure_ready bisa reset total.
+        remote = await self.bridge.ambil_lore(remote_char_id)
+
+        remote_by_sig: dict[str, list[dict[str, Any]]] = {}
+        for item in remote:
+            remote_by_sig.setdefault(self._lore_sig(item), []).append(item)
+
+        for sig, items in remote_by_sig.items():
+            keep = 1 if sig in desired_sigs else 0
+            for item in items[keep:]:
+                lore_id = item.get("id")
+                if not lore_id:
+                    continue
+                try:
+                    await self.bridge.hapus_lore(lore_id)
+                except httpx.HTTPError as exc:
+                    logger.warning("[LORE %s] Gagal hapus lore lama: %s", self.char_id, exc)
+
+        to_add = [item for item in desired if self._lore_sig(item) not in remote_by_sig]
+        if to_add:
+            try:
+                await self.bridge.tambah_lore(remote_char_id, to_add)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 404:
+                    raise
+                logger.warning("[LORE %s] Gagal tambah lore: %s", self.char_id, exc)
+                return False
+            except httpx.HTTPError as exc:
+                logger.warning("[LORE %s] Gagal tambah lore: %s", self.char_id, exc)
+                return False
+
+        self.state["synced_lore_sigs"] = sorted(desired_sigs)
+        return True
+
+    async def _ensure_ready_locked(self, user_name: str, user_persona: str) -> str:
+        sig = self._persona_sig(user_name, user_persona)
+        remote = self.state.get("remote_char_id")
+
+        if remote and self.state.get("persona_sig") != sig:
+            logger.info("[PERSONA %s] Persona berubah, membuat ulang sesi bridge.", self.card["name"])
+            await self._delete_remote(self.state.get("chat_id"), remote)
+            self._reset_remote_ids()
+            remote = None
+
+        if not remote:
+            payload = self._character_payload(user_name, user_persona)
+            remote = await self.bridge.buat_karakter(payload)
+            self.state["remote_char_id"] = remote
+            self.state["persona_sig"] = sig
+            self.state["settings_version"] = 0
+            self.state["synced_lore_sigs"] = []
+            self._save()
+
+            if await self._sync_lore(remote, user_name):
+                self.state["card_hash"] = hitung_card_hash(self.card)
+            self._save()
+        else:
+            current_hash = hitung_card_hash(self.card)
+            if self.state.get("card_hash") != current_hash:
+                logger.info("[CARD %s] Kartu berubah, PATCH karakter & sinkron lore.", self.card["name"])
+                payload = self._character_payload(user_name, user_persona)
+                await self.bridge.patch_karakter(remote, payload)
+                self.state["persona_sig"] = sig
+                if await self._sync_lore(remote, user_name):
+                    self.state["card_hash"] = current_hash
+                self._save()
+
+        chat = self.state.get("chat_id")
+        if not chat:
+            chat = await self.bridge.buat_chat(
+                remote,
+                f"{CHAT_TITLE_PREFIX}{self.card['name']}",
+                user_name,
+                settings=CHAT_SETTINGS,
+            )
+            self.state["chat_id"] = chat
+            self.state["settings_version"] = CHAT_SETTINGS_VERSION
+            self._save()
+        elif self.state.get("settings_version") != CHAT_SETTINGS_VERSION:
+            try:
+                await self.bridge.simpan_pengaturan_chat(chat, CHAT_SETTINGS)
+                self.state["settings_version"] = CHAT_SETTINGS_VERSION
+                self._save()
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 404:
+                    raise
+                logger.warning("[CHAT %s] Gagal upgrade settings chat: %s", self.char_id, exc)
+            except httpx.HTTPError as exc:
+                logger.warning("[CHAT %s] Gagal upgrade settings chat: %s", self.char_id, exc)
+
+        return chat
+
+    async def ensure_ready(self, user_name: str, user_persona: str) -> str:
+        async with self._lock:
+            for attempt in range(2):
+                try:
+                    return await self._ensure_ready_locked(user_name, user_persona)
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code == 404 and attempt == 0:
+                        logger.warning(
+                            "[SESSION %s] Remote 404, bersihkan remote lalu coba lagi.",
+                            self.char_id,
+                        )
+                        await self._delete_remote(
+                            self.state.get("chat_id"), self.state.get("remote_char_id")
+                        )
+                        self._reset_remote_ids()
+                        self._save()
+                        continue
+                    raise
+            raise RuntimeError("ensure_ready gagal setelah reset")
+
+    async def recover_after_404(self, user_name: str, user_persona: str) -> str:
+        async with self._lock:
+            await self._delete_remote(self.state.get("chat_id"), self.state.get("remote_char_id"))
+            self._reset_remote_ids()
+            self._save()
+        return await self.ensure_ready(user_name, user_persona)
+
+    async def _delete_remote(self, chat_id: Optional[str], remote_char_id: Optional[str]) -> None:
+        if chat_id:
+            try:
+                await self.bridge.hapus_chat(chat_id)
+            except httpx.HTTPError as exc:
+                logger.warning("[CLEANUP %s] Gagal hapus chat remote: %s", self.char_id, exc)
+        if remote_char_id:
+            try:
+                await self.bridge.hapus_karakter(remote_char_id)
+            except httpx.HTTPError as exc:
+                logger.warning("[CLEANUP %s] Gagal hapus karakter remote: %s", self.char_id, exc)
+
+    async def reset_chat(self, user_name: str, keep_memory: bool) -> tuple[str, bool]:
+        """Ganti chat remote. ``keep_memory`` memindahkan ringkasan memori ke chat baru."""
+        async with self._lock:
+            summary = ""
+            memory_saved = False
+            old_chat = self.state.get("chat_id")
+            remote = self.state.get("remote_char_id")
+
+            if old_chat and keep_memory:
+                try:
+                    summary = await self.bridge.ambil_dan_ringkas_memori(old_chat)
+                except httpx.HTTPError as exc:
+                    logger.warning("[MEM %s] Gagal ringkas memori: %s", self.char_id, exc)
+
+            if old_chat:
+                try:
+                    await self.bridge.hapus_chat(old_chat)
+                except httpx.HTTPError as exc:
+                    logger.warning("[CLEANUP %s] Gagal hapus chat lama: %s", self.char_id, exc)
+
+            if remote:
+                try:
+                    new_chat = await self.bridge.buat_chat(
+                        remote,
+                        f"{CHAT_TITLE_PREFIX}{self.card['name']}",
+                        user_name,
+                        settings=CHAT_SETTINGS,
+                    )
+                    self.state["chat_id"] = new_chat
+                    self.state["settings_version"] = CHAT_SETTINGS_VERSION
+                    if keep_memory and summary:
+                        try:
+                            await self.bridge.simpan_memori(new_chat, summary)
+                            memory_saved = True
+                        except httpx.HTTPError as exc:
+                            logger.warning("[MEM %s] Gagal simpan memori ke chat baru: %s", self.char_id, exc)
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code == 404:
+                        self._reset_remote_ids()
+                    else:
+                        raise
+            else:
+                self.state.pop("chat_id", None)
+
+            self._save()
+            return summary, memory_saved
+
+    async def clear(self) -> None:
+        async with self._lock:
+            await self._delete_remote(self.state.get("chat_id"), self.state.get("remote_char_id"))
+            self._reset_remote_ids()
+            self._save()
+
+    async def memory(self) -> str:
+        chat = self.state.get("chat_id")
+        if not chat:
+            return ""
+        return await self.bridge.ambil_memori(chat)
+
+    async def last_messages(self, limit: int = 6) -> list[dict[str, Any]]:
+        chat = self.state.get("chat_id")
+        if not chat:
+            return []
+        return await self.bridge.ambil_pesan_terakhir(chat, limit=limit)

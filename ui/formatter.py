@@ -1,19 +1,23 @@
+from __future__ import annotations
+
 import re
-from pathlib import Path
+
 import discord
 
-DESIGN_DIR = Path(__file__).resolve().parent
-STYLE_PATH = DESIGN_DIR / "style.txt"
+from core.cache import FileCache
+from core.config import STYLE_PATH
 
 DIALOG_RE = re.compile(r'(?:\*\*)?[“"]([^"\n”]+)[”"](?:\*\*)?')
+_style_cache = FileCache()
 
 
 def load_style_config() -> dict[str, str]:
     cfg = {"mode": "blockquote", "embed_color": "2b2d31"}
-    if not STYLE_PATH.exists():
+    raw = _style_cache.read_text(STYLE_PATH)
+    if not raw:
         return cfg
 
-    for line in STYLE_PATH.read_text(encoding="utf-8").splitlines():
+    for line in raw.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#") or "=" not in stripped:
             continue
@@ -31,7 +35,7 @@ def get_embed_color() -> int:
 
 
 def parse_rp_segments(raw_text: str) -> list[tuple[str, str]]:
-    """Memecah balasan menjadi list [('action'|'dialog', teks)]."""
+    """Pecah balasan menjadi list [('action'|'dialog', teks)]."""
     text = raw_text.strip()
     if not text:
         return []
@@ -40,7 +44,7 @@ def parse_rp_segments(raw_text: str) -> list[tuple[str, str]]:
     pos = 0
 
     for match in DIALOG_RE.finditer(text):
-        before = text[pos:match.start()].strip()
+        before = text[pos : match.start()].strip()
         if before:
             for line in before.splitlines():
                 clean_act = line.strip().strip("*").strip()
@@ -73,7 +77,7 @@ def _chunk_lines(lines: list[str], max_len: int) -> list[str]:
                 chunks.append(current.strip())
             if len(line) > max_len:
                 for i in range(0, len(line), max_len):
-                    chunks.append(line[i:i + max_len])
+                    chunks.append(line[i : i + max_len])
                 current = ""
             else:
                 current = add
