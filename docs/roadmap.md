@@ -32,11 +32,26 @@
   ambang), dan `world_state` maju ke `time_of_day = "pagi"` dengan suasana pagi
   baru. Konfigurasi ada di `.env.example`.
 
-## Fase 3 — Visual Novel Polish (belum diimplementasikan)
+## Fase 3 — Visual Novel Polish (selesai)
 
-- **Visual Novel choice buttons**: sediakan toggle **`!vn on/off`** dengan
-  default **off**.
-- Saat pilihan dijadikan tombol di bawah balasan, **bersihkan teks opsi dari
-  body pesan** agar tidak tampil ganda.
-- Gabungkan tombol pilihan ke `RPResponseView` dengan tetap menjaga budget
-  komponen/tombol Discord (maksimal 5 baris komponen per pesan).
+- **Visual Novel choice buttons**: toggle **`!vn on/off`** bersifat global dan
+  default **off** (`VN_ENABLED=false`). Toggle disimpan di runtime settings lokal
+  (`history/runtime_settings.json`) sehingga berlaku untuk semua bot.
+- **Pembersihan teks opsi**: `core/vn_choices.py` mengenali blok pilihan
+  bernomor/huruf/bullet di akhir balasan (dengan heading `[Pilihan]` atau
+  sekuensial tanpa heading). Teks opsi dihapus dari body setelah dikonversi
+  menjadi tombol; opsi yang melebihi budget tombol tetap dipertahankan sebagai
+  teks.
+- **Budget komponen Discord**: `RPResponseView` menaruh tombol dasar
+  **Regenerate**, **Lanjut**, **Imagine** di baris 0, lalu tombol pilihan VN
+  maksimal 4 baris × 5 tombol (total maksimal 20 pilihan / 5 baris komponen).
+- **Klik pilihan**: tombol lama dinonaktifkan, teks pilihan dikirim sebagai
+  pesan user ke karakter lewat alur RP normal, dan balasan baru membawa view
+  dengan pilihan berikutnya. Hanya user pemicu yang valid yang bisa menekan.
+- **Phone UI `!text`**: embed dirapikan (header Online + jam, pemisah, bubble
+  user/karakter dengan timestamp konsisten, truncation aman, warna mengikuti
+  mood, thumbnail avatar karakter bila tersedia).
+- **Group RP robustness**: retry stream aman setelah token parsial dengan reset
+  preview, backoff bertahap (2s → 5s → 10s), cek balasan tersimpan pada putus
+  koneksi, serta shared turn lock antar-bot agar satu giliran kirim+generate
+  tidak diselingi bot lain. `bridge/` tidak diubah.

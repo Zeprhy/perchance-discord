@@ -411,9 +411,8 @@ def test_router_dan_help_memuat_command_fase2():
     names = [field.name for field in embed.fields]
     assert any("Minigame" in name for name in names)
     text = "\n".join(field.value for field in embed.fields)
-    for token in ("!mind", "!peek", "!text", "!tod", "!sleep", "!profile"):
+    for token in ("!mind", "!peek", "!text", "!tod", "!sleep", "!profile", "!vn"):
         assert token in text
-    assert "!vn" not in text
 
 
 def test_phone_embed_default_dan_warna():

@@ -68,6 +68,7 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `ENERGY_DECAY_PER_TURN` | `2` | Pengurangan energi karakter tiap giliran RP |
 | `ENERGY_LOW_THRESHOLD` | `20` | Ambang energi rendah yang memicu mood `Ngantuk` |
 | `SLEEP_ENERGY_RESTORE` | `100` | Energi karakter setelah `!sleep` |
+| `VN_ENABLED` | `false` | Default awal tombol pilihan Visual Novel (bisa diubah lewat `!vn on/off`) |
 | `DEFAULT_USER_NAME` | `User` | Nama user default bila `UserPersona.txt` kosong |
 | `DEFAULT_USER_PERSONA` | kosong | Deskripsi user default |
 
@@ -89,6 +90,9 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 - `!continue [arahan]` (alias `!lanjut`) — lanjutkan balasan terakhir yang terpotong;
   hasil digabung ke balasan lama dan pesan Discord diperbarui.
 - `!edit <teks>` — ganti teks balasan karakter terakhir di Discord dan histori remote.
+- `!vn on/off` — toggle tombol pilihan Visual Novel di bawah balasan RP (default off).
+  Saat aktif, blok pilihan di akhir balasan diubah menjadi tombol dan teks opsinya
+  dibersihkan dari body pesan; tombol tetap mengikuti batas komponen Discord.
 - `!imagine` — ilustrasi kejadian RP saat ini (prompt disusun langsung dari kartu +
   konteks, tanpa panggilan LLM ScenePainter tambahan).
 - `!generate_image <prompt>` — gambar custom (tidak mengotori riwayat RP).

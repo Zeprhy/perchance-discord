@@ -7,6 +7,7 @@ import discord
 
 from commands.targeting import require_target_mention
 from core.errors import bridge_error_message
+from core.runtime_settings import is_vn_enabled, set_vn_enabled
 from ui.formatter import embed_color_for_session
 from ui.phone import build_phone_embed
 
@@ -142,14 +143,57 @@ async def handle_text_command(
         await message.reply(bridge_error_message(exc))
         return
 
+    avatar_url = None
+    bot_user = getattr(bot, "user", None)
+    display_avatar = getattr(bot_user, "display_avatar", None)
+    avatar_url = getattr(display_avatar, "url", None)
+    if not avatar_url:
+        avatar_url = getattr(getattr(bot_user, "avatar", None), "url", None)
+
     embed = build_phone_embed(
         char_name,
         user_name,
         rest,
         reply or "",
         color=embed_color_for_session(bot.session),
+        avatar_url=str(avatar_url) if avatar_url else None,
     )
     await message.reply(embed=embed)
+
+
+async def handle_vn_command(
+    bot,
+    message: discord.Message,
+    arg: str,
+    user_name: str = "",
+    user_persona: str = "",
+) -> None:
+    """Toggle global tombol pilihan Visual Novel (default off)."""
+    action = (arg or "").strip().lower()
+    if not action:
+        status = "ON" if is_vn_enabled() else "OFF"
+        await message.reply(
+            f"*Mode tombol pilihan VN sedang **{status}**. "
+            "Gunakan `!vn on` atau `!vn off`.*"
+        )
+        return
+
+    if action in {"on", "1", "true", "aktif", "nyala"}:
+        set_vn_enabled(True)
+        await message.reply(
+            "*Mode tombol pilihan VN diaktifkan. Pilihan di balasan RP akan "
+            "ditampilkan sebagai tombol.*"
+        )
+        return
+
+    if action in {"off", "0", "false", "nonaktif", "mati"}:
+        set_vn_enabled(False)
+        await message.reply(
+            "*Mode tombol pilihan VN dimatikan. Pilihan tetap tampil sebagai teks.*"
+        )
+        return
+
+    await message.reply("*Format: `!vn on` atau `!vn off`.*")
 
 
 async def handle_tod_command(

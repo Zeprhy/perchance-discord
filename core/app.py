@@ -125,6 +125,7 @@ async def main() -> None:
             all_base_names.append(entry["char_id"])
             all_base_names.append(entry["card"]["name"])
         trigger_registry = TriggerRegistry(all_base_names)
+        shared_turn_lock = asyncio.Lock()
 
         tasks = []
         for index, entry in enumerate(entries):
@@ -147,6 +148,7 @@ async def main() -> None:
                 trigger_registry=trigger_registry,
                 group=group,
                 is_primary=(index == 0),
+                shared_turn_lock=shared_turn_lock,
                 intents=intents,
             )
             if group is not None:

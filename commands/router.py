@@ -11,6 +11,7 @@ from commands.special import (
     handle_sleep_command,
     handle_text_command,
     handle_tod_command,
+    handle_vn_command,
 )
 from commands.session_commands import (
     handle_clear,
@@ -28,7 +29,7 @@ COMMAND_ALIASES = {
 }
 
 # Command global yang boleh dieksekusi semua bot (reset massal) atau hanya responder.
-GLOBAL_COMMANDS = {"!help", "!persona", "!clear", "!sweep"}
+GLOBAL_COMMANDS = {"!help", "!persona", "!clear", "!sweep", "!vn"}
 ALL_COMMANDS = GLOBAL_COMMANDS | {
     "!reset",
     "!profile",
@@ -81,6 +82,11 @@ async def handle_feature_command(
     if cmd == "!persona":
         if is_responder:
             await handle_persona(message, arg, user_name, user_persona)
+        return True
+
+    if cmd == "!vn":
+        if is_responder:
+            await handle_vn_command(bot, message, arg, user_name, user_persona)
         return True
 
     # !clear dan !sweep berlaku untuk semua karakter di channel.

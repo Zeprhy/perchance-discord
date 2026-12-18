@@ -5,6 +5,7 @@ import inspect
 import logging
 import re
 import time
+from contextlib import asynccontextmanager
 from typing import Any, Optional
 
 import discord
@@ -28,8 +29,10 @@ from core.prompts import (
     load_user_persona,
 )
 from core.routing import choose_responder, parse_command
+from core.runtime_settings import is_vn_enabled
 from core.session import CharacterSession
 from core.triggers import TriggerRegistry
+from core.vn_choices import VN_INSTRUCTION, parse_vn_choices
 from ui.formatter import embed_color_for_session, send_formatted_reply
 from ui.views import RPResponseView
 
@@ -85,6 +88,7 @@ class CharacterBot(discord.Client):
         trigger_registry: TriggerRegistry,
         group: Optional[Any] = None,
         is_primary: bool = False,
+        shared_turn_lock: Optional[asyncio.Lock] = None,
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
@@ -99,6 +103,7 @@ class CharacterBot(discord.Client):
         self.group = group
         self.is_primary = is_primary
         self.turn_lock = asyncio.Lock()
+        self._shared_turn_lock = shared_turn_lock
         self._last_reply_messages: dict[int, Any] = {}
         self._active_views: dict[int, tuple[Any, Any]] = {}
         self._orphan_cleanup_attempted = False
@@ -164,15 +169,34 @@ class CharacterBot(discord.Client):
                     raise
                 await asyncio.sleep(2)
 
+    @asynccontextmanager
+    async def _shared_turn(self):
+        """Gate antar-bot agar satu giliran kirim+generate tidak diselingi bot lain."""
+        lock = getattr(self, "_shared_turn_lock", None)
+        if lock is None:
+            yield
+            return
+        async with lock:
+            yield
+
     async def _generate_retry(
         self,
         chat_id: str,
         extra_instruction: str = "",
         on_token: Optional[Any] = None,
+        on_retry: Optional[Any] = None,
     ) -> str:
         for attempt in range(3):
             try:
                 if on_token is not None:
+                    if getattr(self.bridge, "handles_transient_retry", False):
+                        return await self.bridge.generate_balasan_stream(
+                            chat_id,
+                            self.card["name"],
+                            extra_instruction=extra_instruction,
+                            on_token=on_token,
+                            on_retry=on_retry,
+                        )
                     return await self.bridge.generate_balasan_stream(
                         chat_id,
                         self.card["name"],
@@ -191,13 +215,18 @@ class CharacterBot(discord.Client):
                     code = exc.response.status_code
                 else:
                     code = exc.status_code
-                # Client bridge asli sudah retry 502/503/504/timeout/connect.
+                # Client bridge asli sudah retry 502/503/504/timeout/transport.
                 retry_codes = (
                     (429,)
                     if getattr(self.bridge, "handles_transient_retry", False)
                     else (429, 502, 503)
                 )
                 if code in retry_codes and attempt < 2:
+                    if on_retry is not None:
+                        try:
+                            await on_retry()
+                        except Exception:
+                            pass
                     logger.warning(
                         "[RETRY %s] Generate HTTP %s, percobaan %d",
                         self.card["name"],
@@ -217,23 +246,28 @@ class CharacterBot(discord.Client):
         prompt_text: str,
         extra_instruction: str = "",
         on_token: Optional[Any] = None,
+        on_retry: Optional[Any] = None,
     ) -> str:
         recovered = False
-        while True:
-            try:
-                await self._kirim_pesan_retry(chat_id, user_name, prompt_text)
-                return await self._generate_retry(
-                    chat_id, extra_instruction=extra_instruction, on_token=on_token
-                )
-            except httpx.HTTPStatusError as exc:
-                if exc.response.status_code == 404 and not recovered:
-                    recovered = True
-                    logger.warning(
-                        "[RECOVER %s] Remote 404, membuat ulang sesi.", self.card["name"]
+        async with self._shared_turn():
+            while True:
+                try:
+                    await self._kirim_pesan_retry(chat_id, user_name, prompt_text)
+                    return await self._generate_retry(
+                        chat_id,
+                        extra_instruction=extra_instruction,
+                        on_token=on_token,
+                        on_retry=on_retry,
                     )
-                    chat_id = await self.session.recover_after_404(user_name, user_persona)
-                    continue
-                raise
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code == 404 and not recovered:
+                        recovered = True
+                        logger.warning(
+                            "[RECOVER %s] Remote 404, membuat ulang sesi.", self.card["name"]
+                        )
+                        chat_id = await self.session.recover_after_404(user_name, user_persona)
+                        continue
+                    raise
 
     async def generate_reply_only(
         self,
@@ -265,6 +299,7 @@ class CharacterBot(discord.Client):
         group_depth: int = 0,
         group_visited: Optional[frozenset[str]] = None,
         notify_group: bool = True,
+        invoker_id: Optional[int] = None,
     ) -> Optional[str]:
         """Kirim pesan ke bridge, generate balasan, lalu balas ke Discord."""
         async with self.turn_lock:
@@ -278,6 +313,8 @@ class CharacterBot(discord.Client):
                 async def cleanup_preview() -> None:
                     preview_message = preview["message"]
                     preview["message"] = None
+                    preview["raw"] = ""
+                    preview["last_edit"] = 0.0
                     if preview_message is not None:
                         try:
                             await preview_message.delete()
@@ -317,9 +354,14 @@ class CharacterBot(discord.Client):
                     context_fn = getattr(self.session, "roleplay_context", None)
                     if callable(context_fn):
                         roleplay_context = context_fn(user_name) or ""
+                    vn_enabled = format_rp and is_vn_enabled()
                     extra_parts = [
                         part.strip()
-                        for part in (group_context, roleplay_context)
+                        for part in (
+                            group_context,
+                            roleplay_context,
+                            VN_INSTRUCTION if vn_enabled else "",
+                        )
                         if part and part.strip()
                     ]
                     extra_instruction = "\n\n".join(extra_parts)
@@ -334,29 +376,42 @@ class CharacterBot(discord.Client):
                         prompt_text,
                         extra_instruction=extra_instruction,
                         on_token=on_token if use_stream else None,
+                        on_retry=cleanup_preview if use_stream else None,
                     )
                     await cleanup_preview()
                     if not balasan:
                         balasan = "*(Tidak ada balasan teks yang diterima dari server bridge.)*"
 
+                    reply_text = balasan
+                    vn_choices: list[Any] = []
+                    if vn_enabled:
+                        reply_text, vn_choices = parse_vn_choices(balasan)
+
                     sent = None
                     reply_view = None
                     if format_rp:
-                        reply_view = RPResponseView(self)
+                        invoker = (
+                            invoker_id
+                            if invoker_id is not None
+                            else getattr(getattr(message, "author", None), "id", None)
+                        )
+                        reply_view = RPResponseView(
+                            self, choices=vn_choices, invoker_id=invoker
+                        )
                         embed_color = embed_color_for_session(
                             getattr(self, "session", None)
                         )
                         sent = await send_formatted_reply(
                             message,
-                            balasan,
+                            reply_text,
                             view=reply_view,
                             embed_color=embed_color,
                         )
                         if sent is not None and hasattr(reply_view, "attach_message"):
                             reply_view.attach_message(sent)
                     else:
-                        for i in range(0, len(balasan), 1950):
-                            sent = await message.reply(balasan[i : i + 1950])
+                        for i in range(0, len(reply_text), 1950):
+                            sent = await message.reply(reply_text[i : i + 1950])
                     if sent is not None:
                         channel_id = getattr(message.channel, "id", 0)
                         self._last_reply_messages[channel_id] = sent
@@ -367,11 +422,11 @@ class CharacterBot(discord.Client):
                                 self,
                                 message.channel,
                                 sent,
-                                balasan,
+                                reply_text,
                                 depth=group_depth,
                                 visited=group_visited,
                             )
-                    return balasan
+                    return reply_text
                 except (httpx.HTTPStatusError, BridgeGenerationError) as exc:
                     await cleanup_preview()
                     if isinstance(exc, httpx.HTTPStatusError):

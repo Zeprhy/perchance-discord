@@ -3,17 +3,21 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 from typing import Any, Awaitable, Callable, Optional, TypeVar
 
 import httpx
 
 from core.config import MAX_MEMORY_CHARS
 
+logger = logging.getLogger(__name__)
+
 T = TypeVar("T")
 
 TRANSIENT_HTTP_STATUSES = {502, 503, 504}
-TRANSIENT_MAX_RETRIES = 2
+TRANSIENT_MAX_RETRIES = 3
 TRANSIENT_RETRY_DELAY_SECONDS = 2.0
+TRANSIENT_RETRY_DELAYS = (2.0, 5.0, 10.0)
 
 
 class BridgeGenerationError(RuntimeError):
@@ -29,7 +33,13 @@ def is_transient_bridge_error(exc: BaseException) -> bool:
         return exc.response.status_code in TRANSIENT_HTTP_STATUSES
     if isinstance(exc, BridgeGenerationError):
         return exc.status_code in TRANSIENT_HTTP_STATUSES
-    return isinstance(exc, (httpx.TimeoutException, httpx.ConnectError))
+    return isinstance(exc, (httpx.TimeoutException, httpx.TransportError))
+
+
+def _retry_delay(attempt: int, *, fallback: float = TRANSIENT_RETRY_DELAY_SECONDS) -> float:
+    if attempt < len(TRANSIENT_RETRY_DELAYS):
+        return TRANSIENT_RETRY_DELAYS[attempt]
+    return fallback
 
 
 async def retry_transient(
@@ -246,18 +256,59 @@ class PerchanceBridgeClient:
         async with self._queue_lock:
             return await retry_transient(_once)
 
+    async def _snapshot_last_message_id(self, chat_id: str) -> Optional[str]:
+        """ID pesan terakhir sebelum generate, untuk mendeteksi balasan tersimpan."""
+        try:
+            res = await self.client.get(
+                f"/v1/chats/{chat_id}/messages", params={"limit": 1}
+            )
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, list) and data:
+                    last = data[-1]
+                    if isinstance(last, dict):
+                        value = last.get("id")
+                        return str(value) if value else None
+        except (httpx.HTTPError, ValueError):
+            pass
+        return None
+
+    async def _find_saved_reply_after(
+        self, chat_id: str, baseline_id: Optional[str], limit: int = 6
+    ) -> Optional[str]:
+        """Cari balasan assistant baru bila koneksi putus setelah server menyimpan."""
+        if baseline_id is None:
+            return None
+        try:
+            messages = await self.ambil_pesan_terakhir(chat_id, limit=limit)
+        except Exception:
+            return None
+        for message in reversed(messages or []):
+            if not isinstance(message, dict):
+                continue
+            msg_id = message.get("id")
+            if msg_id and str(msg_id) == baseline_id:
+                break
+            if message.get("role") != "assistant":
+                continue
+            content = (message.get("content") or message.get("text") or "").strip()
+            if content:
+                return content
+        return None
+
     async def generate_balasan_stream(
         self,
         chat_id: str,
         char_name: str,
         extra_instruction: str = "",
         on_token: Optional[Callable[[str], Awaitable[None]]] = None,
+        on_retry: Optional[Callable[[], Awaitable[None]]] = None,
     ) -> str:
         """Stream balasan via SSE /generate/stream, panggil on_token tiap chunk."""
         payload = self._generate_payload(char_name, extra_instruction)
         async with self._queue_lock:
             return await self._stream_with_retry(
-                chat_id, payload, on_token
+                chat_id, payload, on_token, on_retry=on_retry
             )
 
     async def _stream_with_retry(
@@ -265,8 +316,11 @@ class PerchanceBridgeClient:
         chat_id: str,
         payload: dict[str, Any],
         on_token: Optional[Callable[[str], Awaitable[None]]] = None,
+        *,
+        on_retry: Optional[Callable[[], Awaitable[None]]] = None,
     ) -> str:
         attempt = 0
+        baseline_id = await self._snapshot_last_message_id(chat_id)
         while True:
             tokens: list[str] = []
             final_text = ""
@@ -327,15 +381,41 @@ class PerchanceBridgeClient:
 
                 return final_text or "".join(tokens).strip()
             except Exception as exc:
-                # Jangan ulang stream yang sudah mengirim token agar preview tidak dobel.
                 if (
-                    emitted
-                    or not is_transient_bridge_error(exc)
+                    not is_transient_bridge_error(exc)
                     or attempt >= TRANSIENT_MAX_RETRIES
                 ):
                     raise
+                # Putus koneksi bisa terjadi setelah bridge sempat menyimpan balasan.
+                # Cek dulu agar retry tidak membuat pesan assistant ganda.
+                if not isinstance(exc, BridgeGenerationError):
+                    saved = await self._find_saved_reply_after(chat_id, baseline_id)
+                    if saved:
+                        return saved
+                # Retry transient juga setelah token parsial. Bila caller menyediakan
+                # on_retry (dipakai bot untuk reset preview), panggil untuk bersihkan
+                # tampilan sebelum mencoba generate ulang.
+                if emitted and on_retry is None:
+                    logger.warning(
+                        "[STREAM RETRY] chat=%s retry setelah token parsial tanpa on_retry",
+                        chat_id,
+                    )
+                delay = _retry_delay(attempt)
                 attempt += 1
-                await asyncio.sleep(TRANSIENT_RETRY_DELAY_SECONDS)
+                logger.warning(
+                    "[STREAM RETRY] chat=%s percobaan %d/%d jeda %.1fs: %s",
+                    chat_id,
+                    attempt,
+                    TRANSIENT_MAX_RETRIES,
+                    delay,
+                    str(exc)[:200],
+                )
+                if on_retry is not None:
+                    try:
+                        await on_retry()
+                    except Exception:
+                        pass
+                await asyncio.sleep(delay)
 
     async def kirim_pesan_dan_generate(
         self, chat_id: str, char_name: str, user_name: str, teks_user: str

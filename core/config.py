@@ -81,6 +81,9 @@ ENERGY_DECAY_PER_TURN = env_int("ENERGY_DECAY_PER_TURN", 2)
 ENERGY_LOW_THRESHOLD = env_int("ENERGY_LOW_THRESHOLD", 20)
 SLEEP_ENERGY_RESTORE = env_int("SLEEP_ENERGY_RESTORE", 100)
 
+# Default awal mode tombol pilihan Visual Novel (default off; bisa diubah via !vn).
+VN_ENABLED_DEFAULT = env_bool("VN_ENABLED", False)
+
 DEFAULT_USER_NAME = env_str("DEFAULT_USER_NAME", "User") or "User"
 DEFAULT_USER_PERSONA = env_str("DEFAULT_USER_PERSONA", "")
 

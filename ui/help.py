@@ -33,7 +33,9 @@ def build_help_embed() -> discord.Embed:
             "**`!regenerate`** — Buat ulang balasan karakter terakhir\n"
             "**`!continue [arahan]`** — Lanjutkan balasan terakhir yang terpotong\n"
             "**`!edit <teks>`** — Ganti teks balasan karakter terakhir\n"
-            "Tombol di balasan RP: **Regenerate**, **Lanjut**, **Imagine**\n\u200b"
+            "**`!vn on/off`** — Toggle tombol pilihan VN di balasan RP (default off)\n"
+            "Tombol di balasan RP: **Regenerate**, **Lanjut**, **Imagine** "
+            "(+ tombol pilihan saat `!vn on`)\n\u200b"
         ),
         inline=False,
     )
