@@ -3,6 +3,7 @@
 # nama_karakter = panggil1, panggil2, panggil3
 
 Yumenoki Seika= seika, mbak seika, kak seika, seika-san
+Rena Oomiya= rena, mbak rena, kak rena, rena-san
 
 # Contoh jika ada bot lain:
 # bocchi = bocchi, hitori, gotoh

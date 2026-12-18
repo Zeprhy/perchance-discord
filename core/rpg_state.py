@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.config import ENERGY_LOW_THRESHOLD
+from core.config import ENERGY_LOW_THRESHOLD, SLEEP_ENERGY_RESTORE
 
 # --- Affinity ---
 AFFINITY_MIN = -100
@@ -313,6 +313,22 @@ def apply_turn_effects(
         "energy": energy,
         "trust": trust,
         "jealousy": jealousy,
+    }
+
+
+def apply_sleep_effects(state: Any, *, restore: Any = None) -> dict[str, Any]:
+    """Efek istirahat karakter: energi pulih, mood tenang, lanjut pagi baru."""
+    data = normalize_gameplay_state(state)
+    restore_value = SLEEP_ENERGY_RESTORE if restore is None else restore
+    energy = clamp_energy(restore_value)
+    world = dict(data["world_state"])
+    world["time_of_day"] = "pagi"
+    world["atmosphere"] = "pagi hari yang tenang"
+    mood = "Ngantuk" if energy <= ENERGY_LOW_THRESHOLD else "Netral"
+    return {
+        "energy": energy,
+        "mood": mood,
+        "world_state": normalize_world_state(world),
     }
 
 

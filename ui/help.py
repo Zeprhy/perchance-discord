@@ -42,7 +42,7 @@ def build_help_embed() -> discord.Embed:
         name="🎭 Character",
         value=(
             "**`!persona [nama | deskripsi]`** — Lihat atau ubah persona user\n"
-            "**`!profile`** — Kartu profil: status, affinity, dunia & memori\n"
+            "**`!profile [@karakter]`** — Kartu profil: status, HUD, affinity, dunia & memori\n"
             "**`!outfit [pakaian]`** — Lihat atau ganti outfit karakter\n"
             "**`!mode [mode]`** — Lihat atau ganti mode peran karakter\n\u200b"
         ),
@@ -62,13 +62,35 @@ def build_help_embed() -> discord.Embed:
     )
 
     embed.add_field(
+        name="📱 Interaksi",
+        value=(
+            "*Wajib mention karakter target, contoh: `!mind <@karakter>`*\n"
+            "**`!mind <@karakter>`** (alias **`!peek`**) — Baca pikiran rahasia karakter; "
+            "diproses di chat sementara lalu ditampilkan sebagai spoiler\n"
+            "**`!text <@karakter> <pesan>`** — Chat HP/SMS singkat dengan tampilan HP\n"
+            "**`!sleep <@karakter>`** — Ajak karakter tidur: ringkas memori, energi "
+            "penuh, lanjut ke pagi baru\n\u200b"
+        ),
+        inline=False,
+    )
+
+    embed.add_field(
+        name="🎲 Minigame",
+        value=(
+            "**`!tod <@karakter> [truth/dare]`** — Main Truth or Dare bersama karakter\n\u200b"
+        ),
+        inline=False,
+    )
+
+    embed.add_field(
         name="💞 Status & Dunia",
         value=(
             "**Affinity:** *Dingin → Canggung → Kenalan → Akrab → Dekat*; "
             "memengaruhi sikap karakter.\n"
             "**Mood:** berubah otomatis dari aksi Gift/Punishment dan saat energi rendah "
             "(*Ngantuk*).\n"
-            "**Energi:** berkurang tiap interaksi; pulih lewat `!massage` dan `!give`.\n"
+            "**Energi:** berkurang tiap interaksi; pulih lewat `!massage`, `!give`, "
+            "dan `!sleep`.\n"
             "**Trust & Cemburu:** naik/turun dari aksi; cemburu terpicu saat kamu menyebut "
             "karakter lain.\n"
             "**World State:** `!scene` (lokasi & suasana) dan `!timeskip` (waktu).\n"

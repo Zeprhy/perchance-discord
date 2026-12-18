@@ -6,6 +6,7 @@ import logging
 import discord
 import httpx
 
+from commands.targeting import strip_target_mention
 from core.rpg_state import (
     affinity_milestone_hint,
     format_affinity,
@@ -134,7 +135,11 @@ async def handle_reset(bot, message: discord.Message, user_name: str) -> None:
     await message.reply(f"*Ingatan obrolan {bot.card['name']} telah di-reset.*")
 
 
-async def handle_profile(bot, message: discord.Message, user_name: str) -> None:
+async def handle_profile(
+    bot, message: discord.Message, user_name: str, arg: str = ""
+) -> None:
+    # Dukung target mention `!profile <@karakter>`; router sudah memilih responder.
+    strip_target_mention(arg or "")
     memory_text = await bot.session.memory()
     desc = (bot.card.get("description") or "-").strip()
     if len(desc) > 260:

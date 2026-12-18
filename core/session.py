@@ -18,10 +18,12 @@ from core.config import (
     CHAT_SETTINGS_VERSION,
     CHAT_TITLE_PREFIX,
     ENERGY_DECAY_PER_TURN,
+    SLEEP_ENERGY_RESTORE,
 )
 from core.prompts import load_global_system_prompt, merge_rules
 from core.rpg_state import (
     apply_action_effects,
+    apply_sleep_effects,
     apply_turn_effects,
     build_roleplay_context,
     clamp_affinity,
@@ -188,6 +190,77 @@ class CharacterSession:
         if extra and context:
             return f"{extra}\n\n{context}"
         return extra or context
+
+    def build_extra_instruction(self, user_name: str, extra_instruction: str = "") -> str:
+        """Gabungkan roleplay_context + instruksi tambahan untuk generate."""
+        return self._gabung_extra(user_name, extra_instruction)
+
+    async def recent_history_text(self, limit: int = 8) -> str:
+        """Cuplikan histori chat utama (tanpa menulis/mengubah apa pun)."""
+        chat = self.state.get("chat_id")
+        if not chat:
+            return ""
+        try:
+            rows = await self.bridge.ambil_pesan_terakhir(chat, limit=limit)
+        except Exception as exc:
+            logger.warning("[HISTORY %s] Gagal ambil riwayat: %s", self.char_id, exc)
+            return ""
+        lines: list[str] = []
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            speaker = row.get("speaker") or row.get("name") or row.get("role") or "Unknown"
+            content = " ".join(str(row.get("content") or row.get("text") or "").split())
+            if content:
+                lines.append(f"{speaker}: {content[:300]}")
+        return "\n".join(lines)
+
+    async def temporary_reply(
+        self,
+        user_name: str,
+        user_persona: str,
+        prompt_text: str,
+        *,
+        extra_instruction: str = "",
+        title_suffix: str = "temp",
+    ) -> str:
+        """Generate di chat sementara lalu hapus; chat RP utama tidak tersentuh."""
+        await self.ensure_ready(user_name, user_persona)
+        remote = self.state.get("remote_char_id")
+        if not remote:
+            raise RuntimeError("remote character tidak tersedia untuk chat sementara")
+        temp_chat = await self.bridge.buat_chat(
+            remote,
+            f"{CHAT_TITLE_PREFIX}{self.card['name']} ({title_suffix})",
+            user_name,
+            settings=CHAT_SETTINGS,
+            include_greetings=False,
+        )
+        try:
+            await self.bridge.kirim_pesan(temp_chat, user_name, prompt_text)
+            return await self.bridge.generate_balasan(
+                temp_chat,
+                self.card["name"],
+                extra_instruction=extra_instruction,
+            )
+        finally:
+            await self._hapus_chat_aman(temp_chat)
+
+    async def summarize_memory(self) -> str:
+        """Ringkas memori chat utama saat ini (best-effort)."""
+        chat = self.state.get("chat_id")
+        if not chat:
+            return ""
+        try:
+            return await self.bridge.ambil_dan_ringkas_memori(chat)
+        except Exception as exc:
+            logger.warning("[MEM %s] Gagal ringkas memori: %s", self.char_id, exc)
+            return ""
+
+    async def apply_sleep(self, restore: int | None = None) -> None:
+        """Pulihkan energi & majukan world_state ke pagi baru setelah tidur."""
+        value = SLEEP_ENERGY_RESTORE if restore is None else restore
+        self._terapkan_efek(apply_sleep_effects(self.state, restore=value))
 
     def _reset_remote_ids(self) -> None:
         self.state.pop("remote_char_id", None)

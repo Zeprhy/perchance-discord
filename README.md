@@ -65,6 +65,9 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `GROUP_REACTION_COOLDOWN` | `12` | Jeda minimal (detik) reaksi ke karakter yang sama di channel |
 | `ORPHAN_CLEANUP_ENABLED` | `true` | Bersihkan karakter/chat remote yatim saat bot utama startup |
 | `ORPHAN_CLEANUP_GRACE_SECONDS` | `60` | Remote yang lebih baru dari ini tidak dianggap orphan |
+| `ENERGY_DECAY_PER_TURN` | `2` | Pengurangan energi karakter tiap giliran RP |
+| `ENERGY_LOW_THRESHOLD` | `20` | Ambang energi rendah yang memicu mood `Ngantuk` |
+| `SLEEP_ENERGY_RESTORE` | `100` | Energi karakter setelah `!sleep` |
 | `DEFAULT_USER_NAME` | `User` | Nama user default bila `UserPersona.txt` kosong |
 | `DEFAULT_USER_PERSONA` | kosong | Deskripsi user default |
 
@@ -73,8 +76,15 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 - `!help` — daftar perintah.
 - `!persona [nama | deskripsi]` — lihat/ubah persona user. Perubahan membuat sesi remote
   karakter dibuat ulang dan sesi remote lama dibersihkan.
-- `!profile` — profil karakter, trigger, dan memori aktif.
+- `!profile [@karakter]` — profil karakter, HUD status, trigger, dan memori aktif.
 - `!ooc <tanya>` / `!scene <latar>` / `!timeskip <waktu>` — kontrol roleplay.
+- `!outfit [pakaian]` / `!mode [mode]` — lihat atau ganti outfit/mode karakter.
+- `!mind <@karakter>` (alias `!peek`) — baca pikiran karakter lewat chat sementara,
+  hasil ditampilkan sebagai spoiler tanpa mengotori riwayat RP utama.
+- `!text <@karakter> <pesan>` — chat HP/SMS singkat dengan tampilan Phone UI.
+- `!tod <@karakter> [truth/dare]` — main Truth or Dare bersama karakter target.
+- `!sleep <@karakter>` — karakter target tidur/istirahat: ringkas memori, pulihkan
+  energi, lanjut ke pagi baru. (Yang tidur adalah karakter, bukan user.)
 - `!regenerate` (alias `!regen`, `!ulang`) — buat ulang balasan karakter terakhir.
 - `!continue [arahan]` (alias `!lanjut`) — lanjutkan balasan terakhir yang terpotong;
   hasil digabung ke balasan lama dan pesan Discord diperbarui.

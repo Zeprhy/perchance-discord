@@ -235,6 +235,25 @@ class CharacterBot(discord.Client):
                     continue
                 raise
 
+    async def generate_reply_only(
+        self,
+        message: discord.Message,
+        prompt_text: str,
+        user_name: str,
+        user_persona: str,
+        extra_instruction: str = "",
+    ) -> str:
+        """Kirim pesan ke chat utama lalu generate tanpa format RP (mis. mode HP)."""
+        async with self.turn_lock:
+            chat_id = await self.session.ensure_ready(user_name, user_persona)
+            return await self._kirim_dan_generate(
+                chat_id,
+                user_name,
+                user_persona,
+                prompt_text,
+                extra_instruction=extra_instruction,
+            )
+
     async def kirim_dan_balas(
         self,
         message: discord.Message,

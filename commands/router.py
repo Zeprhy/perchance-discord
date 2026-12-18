@@ -6,6 +6,12 @@ from commands.actions import handle_action_command
 from commands.images import handle_generate_image, handle_imagine
 from commands.replies import handle_continue, handle_edit, handle_regenerate
 from commands.roleplay import handle_customization_command, handle_roleplay_command
+from commands.special import (
+    handle_mind_command,
+    handle_sleep_command,
+    handle_text_command,
+    handle_tod_command,
+)
 from commands.session_commands import (
     handle_clear,
     handle_help,
@@ -33,6 +39,11 @@ ALL_COMMANDS = GLOBAL_COMMANDS | {
     "!scene",
     "!outfit",
     "!mode",
+    "!mind",
+    "!peek",
+    "!text",
+    "!tod",
+    "!sleep",
     "!regenerate",
     "!continue",
     "!edit",
@@ -88,7 +99,15 @@ async def handle_feature_command(
     if cmd == "!reset":
         await handle_reset(bot, message, user_name)
     elif cmd == "!profile":
-        await handle_profile(bot, message, user_name)
+        await handle_profile(bot, message, user_name, arg)
+    elif cmd in {"!mind", "!peek"}:
+        await handle_mind_command(bot, message, cmd, arg, user_name, user_persona)
+    elif cmd == "!text":
+        await handle_text_command(bot, message, arg, user_name, user_persona)
+    elif cmd == "!tod":
+        await handle_tod_command(bot, message, arg, user_name, user_persona)
+    elif cmd == "!sleep":
+        await handle_sleep_command(bot, message, arg, user_name, user_persona)
     elif cmd == "!imagine":
         await handle_imagine(bot, message)
     elif cmd == "!generate_image":
