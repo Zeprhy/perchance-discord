@@ -2,6 +2,8 @@ import asyncio
 import io
 import discord
 import httpx
+
+from .actions import handle_action_command
 from design.help_design import build_help_embed
 from design.rp_formatter import parse_rp_segments
 from prompt_loader import save_user_persona
@@ -114,7 +116,16 @@ async def handle_feature_command(
     is_primary: bool,
 ) -> bool:
     if cmd not in ALL_COMMANDS:
-        return False
+     return await handle_action_command(
+         bot=bot,
+         message=message,
+         cmd=cmd,
+         arg=arg,
+         user_name=user_name,
+         user_persona=user_persona,
+         is_targeted=is_targeted,
+         is_primary=is_primary,
+     )
 
     if cmd not in GLOBAL_COMMANDS and not (is_targeted or is_primary):
         return True

@@ -1,0 +1,101 @@
+import re
+import discord
+
+# Format: "command": (butuh_item_hadiah, label_aksi, template_default)
+ACTION_DEFS: dict[str, tuple[bool, str, str]] = {
+    # --- Gift ---
+    "!hug": (False, "memeluk", "{user} memeluk {char} dengan hangat dan erat."),
+    "!give": (True, "memberi hadiah", "{user} memberikan hadiah berupa '{arg}' kepada {char}."),
+    "!pat": (False, "mengelus kepala", "{user} mengelus kepala {char} dengan lembut."),
+    "!massage": (False, "memijat", "{user} memijat bahu {char} secara perlahan agar merasa nyaman."),
+    "!kiss": (False, "mencium", "{user} mencium {char} dengan lembut."),
+    # --- Punishment ---
+    "!spank": (False, "menampar/spank", "{user} menampar/memukul pelan (spank) {char} sebagai hukuman."),
+    "!squeeze": (False, "meremas", "{user} meremas {char} dengan gemas sebagai hukuman."),
+    "!kick": (False, "menendang", "{user} menendang {char} sebagai hukuman."),
+}
+
+ACTION_ALIASES: dict[str, str] = {
+    "!peluk": "!hug",
+    "!beri": "!give",
+    "!elus": "!pat",
+    "!pijat": "!massage",
+    "!cium": "!kiss",
+    "!slap": "!spank",
+    "!tampar": "!spank",
+    "!remas": "!squeeze",
+    "!tendang": "!kick",
+}
+
+PROMPT_SPLIT_RE = re.compile(r"\bprompt\s*:\s*", flags=re.IGNORECASE)
+
+
+def _bersihkan_target_dari_arg(bot, arg: str) -> str:
+    """Jika user menulis `!give seika cookies` tanpa @mention, hapus kata trigger di awal arg."""
+    hasil = arg.strip()
+    for name in sorted(bot.trigger_names, key=len, reverse=True):
+        pola = rf"^(?<!\w){re.escape(name)}(?!\w)\s*"
+        baru = re.sub(pola, "", hasil, count=1, flags=re.IGNORECASE).strip()
+        if baru != hasil:
+            hasil = baru
+            break
+    return hasil
+
+
+def _pisahkan_arg_dan_prompt(raw_arg: str) -> tuple[str, str]:
+    """Memisahkan argumen utama dan `prompt: ...` opsional."""
+    parts = PROMPT_SPLIT_RE.split(raw_arg, maxsplit=1)
+    if len(parts) == 2:
+        return parts[0].strip(), parts[1].strip()
+    return raw_arg.strip(), ""
+
+
+async def handle_action_command(
+    bot,
+    message: discord.Message,
+    cmd: str,
+    arg: str,
+    user_name: str,
+    user_persona: str,
+    is_targeted: bool,
+    is_primary: bool,
+) -> bool:
+    canonical = ACTION_ALIASES.get(cmd, cmd)
+    if canonical not in ACTION_DEFS:
+        return False
+
+    if not is_targeted:
+        if is_primary:
+            contoh = f"{canonical} @nama cookies" if canonical == "!give" else f"{canonical} @nama"
+            await message.reply(f"*Arahkan aksi ke karakter terlebih dahulu, contoh: `{contoh}`*")
+        return True
+
+    needs_arg, label_aksi, default_template = ACTION_DEFS[canonical]
+    clean_arg = _bersihkan_target_dari_arg(bot, arg) if arg else ""
+    item_arg, custom_prompt = _pisahkan_arg_dan_prompt(clean_arg)
+
+    if needs_arg and not item_arg:
+        await message.reply(
+            f"*Sebutkan hadiahnya, contoh: `{cmd} @{bot.char_data['name']} cookies` "
+            f"atau `{cmd} @{bot.char_data['name']} cookies prompt: sambil tersipu`*"
+        )
+        return True
+
+    char_name = bot.char_data["name"]
+
+    if custom_prompt:
+        if canonical == "!give":
+            aksi_teks = f"{user_name} memberikan hadiah berupa '{item_arg}' kepada {char_name} (arahan aksi: {custom_prompt})."
+        else:
+            aksi_teks = f"{user_name} melakukan aksi {label_aksi} kepada {char_name}: {custom_prompt}."
+    else:
+        aksi_teks = default_template.format(user=user_name, char=char_name, arg=item_arg)
+
+    prompt_text = (
+        f"[INTERAKSI FISIK LANGSUNG DARI {user_name}: {aksi_teks} "
+        f"Rasakan aksi/sentuhan tersebut secara langsung, lalu balas dengan reaksi fisik, ekspresi, "
+        f"perasaan, dan dialog {char_name} yang natural sesuai kepribadiannya.]"
+    )
+
+    await bot.kirim_dan_balas(message, prompt_text, user_name, user_persona, format_rp=True)
+    return True

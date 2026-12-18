@@ -426,6 +426,10 @@ class CharacterBot(discord.Client):
             except Exception as e:
                 print(f"[INFO] Lewati update avatar {self.char_data['name']}: {e}")
 
+    async def ambil_memori(self, chat_id: str) -> str:
+        ...
+        return ""
+
     async def ambil_pesan_terakhir(self, chat_id: str, limit: int = 6) -> list[dict]:
         try:
             res = await self.client.get(f"/v1/chats/{chat_id}/messages")
@@ -436,7 +440,9 @@ class CharacterBot(discord.Client):
         except httpx.HTTPError:
             pass
         return []
-        
+
+    async def ambil_dan_ringkas_memori(self, chat_id: str) -> str:
+
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or self.user is None:
             return
@@ -451,7 +457,7 @@ class CharacterBot(discord.Client):
             if isinstance(ref_msg, discord.Message) and ref_msg.author == self.user:
                 is_reply = True
 
-        teks_user = re.sub(rf"<@!?{self.user.id}>", "", message.content).strip()
+        teks_user = re.sub(r"[ \t]{2,}", " ", re.sub(rf"<@!?{self.user.id}>", "", message.content)).strip()
         is_targeted = is_mentioned or is_reply or is_dm or is_name_triggered
         user_name, user_persona = load_user_persona(DEFAULT_USER_NAME, DEFAULT_USER_PERSONA)
 

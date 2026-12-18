@@ -40,7 +40,18 @@ def build_help_embed() -> discord.Embed:
         name="🎭 Character",
         value=(
             "**`!persona [nama | deskripsi]`** — Lihat atau ubah persona user\n"
-            "**`!profile`** — Lihat profil karakter, trigger & status memori"
+            "**`!profile`** — Lihat profil karakter, trigger & status memori\n\u200b"
+        ),
+        inline=False,
+    )
+
+    embed.add_field(
+        name="⚡ Action",
+        value=(
+            "*Arahkan ke karakter + `[prompt: ...]` (opsional)*\n"
+            "*Contoh: `!hug @nama prompt: memeluk di area punggung`*\n"
+            "**Gift:** `!hug`, `!give <hadiah>`, `!pat`, `!massage`, `!kiss`\n"
+            "**Punishment:** `!spank`, `!squeeze`, `!kick`"
         ),
         inline=False,
     )
