@@ -5,11 +5,18 @@ import httpx
 
 from .actions import handle_action_command
 from design.help_design import build_help_embed
-from design.rp_formatter import parse_rp_segments
 from prompt_loader import save_user_persona
 
 GLOBAL_COMMANDS = {"!help", "!clear", "!sweep", "!persona"}
-ALL_COMMANDS = GLOBAL_COMMANDS | {"!reset", "!profile", "!imagine", "!ooc", "!timeskip", "!scene"}
+ALL_COMMANDS = GLOBAL_COMMANDS | {
+    "!reset",
+    "!profile",
+    "!imagine",
+    "!generate_image",
+    "!ooc",
+    "!timeskip",
+    "!scene",
+}
 
 
 async def _bersihkan_discord_channel(bot: discord.Client, channel: discord.abc.Messageable) -> tuple[int, bool]:
@@ -70,39 +77,73 @@ async def _reset_chat_only(bot, user_name: str, keep_memory: bool) -> str:
     return saved_memory
 
 
-async def _buat_prompt_dari_suasana(bot, message: discord.Message, chat_id: str | None) -> str:
-    """Merangkum kejadian/suasana terakhir di RP menjadi prompt gambar."""
-    potongan: list[str] = []
+async def _buat_prompt_kejadian_sekarang(bot, message: discord.Message, chat_id: str | None) -> str:
+    """Mengambil seluruh konteks kejadian saat ini (karakter, tempat, waktu, ekspresi, aksi, suasana)."""
+    riwayat: list[str] = []
 
     if chat_id:
-        msgs = await bot.bridge.ambil_pesan_terakhir(chat_id, limit=5)
+        msgs = await bot.bridge.ambil_pesan_terakhir(chat_id, limit=6)
         for m in msgs:
+            speaker = m.get("name") or m.get("role") or "Unknown"
             teks = (m.get("content") or m.get("text") or "").strip()
-            if not teks:
-                continue
-            aksi = [isi for tipe, isi in parse_rp_segments(teks) if tipe == "action"]
-            potongan.append(" ".join(aksi) if aksi else teks)
+            if teks:
+                riwayat.append(f"{speaker}: {teks}")
 
-    if not potongan:
+    if not riwayat:
         async for m in message.channel.history(limit=6):
             if m.id == message.id or m.content.strip().startswith("!"):
                 continue
-            teks = m.content.strip()
-            if teks:
-                aksi = [isi for tipe, isi in parse_rp_segments(teks) if tipe == "action"]
-                potongan.append(" ".join(aksi) if aksi else teks)
-        potongan.reverse()
+            if m.content.strip():
+                riwayat.append(f"{m.author.display_name}: {m.content.strip()}")
+        riwayat.reverse()
 
-    suasana = " ".join(potongan[-3:]).strip()
-    if len(suasana) > 320:
-        suasana = suasana[-320:]
-
-    tampilan_char = (bot.char_data.get("description") or "").strip()[:180]
     char_name = bot.char_data["name"]
+    char_desc = (bot.char_data.get("description") or "").strip()[:350]
+    scenario = (bot.char_data.get("scenario") or "").strip()[:250]
+    first_mes = (bot.char_data.get("first_mes") or "").strip()[:250]
+    recent_rp = "\n".join(riwayat) if riwayat else first_mes
 
-    if suasana:
-        return f"Anime scene illustration of {char_name}: {suasana}. Character appearance: {tampilan_char}"
-    return f"Anime scene illustration of {char_name}. Appearance: {tampilan_char}"
+    konteks = (
+        f"Character Name: {char_name}\n"
+        f"Character Appearance & Traits: {char_desc}\n"
+        f"Setting / Scenario: {scenario}\n"
+        f"Latest Roleplay Events (most recent at bottom):\n{recent_rp}"
+    )
+
+    try:
+        visual_prompt = await bot.bridge.susun_prompt_gambar(konteks)
+        if visual_prompt:
+            return visual_prompt
+    except Exception:
+        pass
+
+    # Fallback jika ScenePainter gagal
+    ringkas = " ".join(riwayat[-2:])[:300] if riwayat else scenario
+    return f"Anime illustration of {char_name}, {char_desc[:150]}, current scene: {ringkas}"
+
+
+async def _kirim_hasil_gambar(
+    message: discord.Message,
+    chat_id: str | None,
+    bridge,
+    prompt_final: str,
+    caption: str,
+) -> None:
+    """Helper DRY untuk !imagine dan !generate_image."""
+    async with message.channel.typing():
+        try:
+            img_bytes, img_url = await bridge.generate_image(chat_id, prompt_final)
+            if img_bytes:
+                file = discord.File(io.BytesIO(img_bytes), filename="imagine.png")
+                await message.reply(content=caption, file=file)
+            elif img_url:
+                await message.reply(f"{caption}\n{img_url}")
+            else:
+                await message.reply("*(Gambar tidak tersedia dari server bridge.)*")
+        except httpx.HTTPStatusError as e:
+            await message.reply(f"*(Gagal generate gambar: HTTP {e.response.status_code}.)*")
+        except Exception as e:
+            await message.reply(f"*(Gagal generate gambar: {type(e).__name__}.)*")
 
 
 async def handle_feature_command(
@@ -116,16 +157,16 @@ async def handle_feature_command(
     is_primary: bool,
 ) -> bool:
     if cmd not in ALL_COMMANDS:
-     return await handle_action_command(
-         bot=bot,
-         message=message,
-         cmd=cmd,
-         arg=arg,
-         user_name=user_name,
-         user_persona=user_persona,
-         is_targeted=is_targeted,
-         is_primary=is_primary,
-     )
+        return await handle_action_command(
+            bot=bot,
+            message=message,
+            cmd=cmd,
+            arg=arg,
+            user_name=user_name,
+            user_persona=user_persona,
+            is_targeted=is_targeted,
+            is_primary=is_primary,
+        )
 
     if cmd not in GLOBAL_COMMANDS and not (is_targeted or is_primary):
         return True
@@ -227,23 +268,17 @@ async def handle_feature_command(
         return True
 
     if cmd == "!imagine":
-        async with message.channel.typing():
-            try:
-                chat_id = bot.state.get("chat_id")
-                prompt_final = arg if arg else await _buat_prompt_dari_suasana(bot, message, chat_id)
-                img_bytes, img_url = await bot.bridge.generate_image(chat_id, prompt_final)
-                caption = f"*{arg}*" if arg else "*Ilustrasi suasana saat ini:*"
-                if img_bytes:
-                    file = discord.File(io.BytesIO(img_bytes), filename="imagine.png")
-                    await message.reply(content=caption, file=file)
-                elif img_url:
-                    await message.reply(f"{caption}\n{img_url}")
-                else:
-                    await message.reply("*(Gambar tidak tersedia dari server bridge.)*")
-            except httpx.HTTPStatusError as e:
-                await message.reply(f"*(Gagal generate gambar: HTTP {e.response.status_code}.)*")
-            except Exception as e:
-                await message.reply(f"*(Gagal generate gambar: {type(e).__name__}.)*")
+        chat_id = bot.state.get("chat_id")
+        prompt_final = await _buat_prompt_kejadian_sekarang(bot, message, chat_id)
+        await _kirim_hasil_gambar(message, chat_id, bot.bridge, prompt_final, "*Ilustrasi kejadian saat ini:*")
+        return True
+
+    if cmd == "!generate_image":
+        if not arg:
+            await message.reply("*Contoh penggunaan: `!generate_image gadis anime di kafe malam hari hujan`*")
+            return True
+        chat_id = bot.state.get("chat_id")
+        await _kirim_hasil_gambar(message, chat_id, bot.bridge, arg, f"*{arg}*")
         return True
 
     if not arg:

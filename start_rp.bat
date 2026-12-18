@@ -10,6 +10,7 @@ set "PY_EXE=%PY_DIR%\python.exe"
 set "BRAVE_EXE=C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"
 set "BRAVE_PROFILE=%LOCALAPPDATA%\BraveSoftware\Brave-Bot-Profile"
 set "CDP_PORT=9222"
+set "VERIFY_URL=https://text-generation.perchance.org/embed?thread=0"
 
 :: --- 1. Cek Python ---
 if not exist "%PY_EXE%" (
@@ -34,27 +35,26 @@ if not exist "%ROOT_DIR%bot_monitor.py" (
 
 set "BOT_PYTHON_EXE=%PY_EXE%"
 
-:: --- 2. Validator: Tutup Brave Verify/Bot lama secara halus ---
+:: --- 2. Validator: Tutup Brave Bot lama sampai benar-benar mati ---
 if not exist "%BRAVE_EXE%" (
     echo [WARN] brave.exe tidak ditemukan, lanjut buka Bot Monitor...
     goto :START_MONITOR
 )
 
 echo Mengecek Brave Verify/Bot yang masih terbuka sebelumnya...
-powershell -NoProfile -Command "$closed = $false; $targets = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'brave.exe' -and ($_.CommandLine -like '*Brave-Bot-Profile*' -or $_.CommandLine -like '*--remote-debugging-port=%CDP_PORT%*') }; if ($targets) { $closed = $true; $targets | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; Start-Sleep -Milliseconds 1800; $targets | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }; $c = Get-NetTCPConnection -LocalPort %CDP_PORT% -State Listen -ErrorAction SilentlyContinue; if ($c) { $closed = $true; $c | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue } }; if ($closed) { exit 10 } else { exit 0 }" >nul 2>&1
+powershell -NoProfile -Command "$closed = $false; $targets = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'brave.exe' -and ($_.CommandLine -like '*Brave-Bot-Profile*' -or $_.CommandLine -like '*--remote-debugging-port=%CDP_PORT%*') }; if ($targets) { $closed = $true; $targets | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; Start-Sleep -Milliseconds 1500; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'brave.exe' -and ($_.CommandLine -like '*Brave-Bot-Profile*' -or $_.CommandLine -like '*--remote-debugging-port=%CDP_PORT%*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; for ($i=0; $i -lt 15; $i++) { $left = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'brave.exe' -and ($_.CommandLine -like '*Brave-Bot-Profile*' -or $_.CommandLine -like '*--remote-debugging-port=%CDP_PORT%*') }; if (-not $left) { break }; Start-Sleep -Milliseconds 300 } }; if ($closed) { exit 10 } else { exit 0 }" >nul 2>&1
 
 if errorlevel 10 (
     echo [INFO] Brave Verify/Bot sebelumnya sudah ditutup.
-    timeout /t 1 /nobreak >nul
 )
 
-:: Bersihkan penanda crash di Preferences agar tidak muncul popup Restore pages
-powershell -NoProfile -Command "$pref = '%BRAVE_PROFILE%\Default\Preferences'; if (Test-Path $pref) { $txt = [System.IO.File]::ReadAllText($pref); if ($txt -match '\"exit_type\":\"Crashed\"|\"exited_cleanly\":false') { $txt = $txt -replace '\"exit_type\":\"Crashed\"', '\"exit_type\":\"Normal\"' -replace '\"exited_cleanly\":false', '\"exited_cleanly\":true'; [System.IO.File]::WriteAllText($pref, $txt) } }" >nul 2>&1
+:: Bersihkan penanda crash & matikan restore tab lama agar langsung buka VERIFY_URL
+powershell -NoProfile -Command "$pref = '%BRAVE_PROFILE%\Default\Preferences'; if (Test-Path $pref) { $txt = [System.IO.File]::ReadAllText($pref); $new = $txt -replace '\"exit_type\":\"Crashed\"', '\"exit_type\":\"Normal\"' -replace '\"exited_cleanly\":false', '\"exited_cleanly\":true' -replace '\"restore_on_startup\":\d+', '\"restore_on_startup\":5'; if ($new -ne $txt) { [System.IO.File]::WriteAllText($pref, $new) } }" >nul 2>&1
 
-:: --- 3. Buka ulang Brave CDP yang fresh + Validasi endpoint CDP ---
+:: --- 3. Buka ulang Brave CDP langsung ke tab Verify + Validasi endpoint CDP ---
 if not exist "%BRAVE_PROFILE%" mkdir "%BRAVE_PROFILE%"
-echo Menyalakan Brave dengan remote debugging port %CDP_PORT%...
-start "Brave-Bot-CDP" "%BRAVE_EXE%" --remote-debugging-port=%CDP_PORT% --user-data-dir="%BRAVE_PROFILE%" --no-first-run --hide-crash-restore-bubble
+echo Menyalakan Brave langsung ke tab Verify port %CDP_PORT%...
+start "Brave-Bot-CDP" "%BRAVE_EXE%" --remote-debugging-port=%CDP_PORT% --user-data-dir="%BRAVE_PROFILE%" --no-first-run --hide-crash-restore-bubble "%VERIFY_URL%"
 
 set /a TRIES=0
 :WAIT_CDP
@@ -69,6 +69,9 @@ if %TRIES% LSS 20 goto :WAIT_CDP
 echo [WARN] Validator CDP port %CDP_PORT% belum merespons setelah 20 detik. Melanjutkan ke Bot Monitor...
 
 :START_MONITOR
+echo Membersihkan sisa proses bot sebelumnya jika ada...
+powershell -NoProfile -Command "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($_.Name -eq 'python.exe' -or $_.Name -eq 'pythonw.exe') -and ($_.CommandLine -like '*bot_monitor.py*' -or $_.CommandLine -like '*perchance_chat_api.main:app*' -or $_.CommandLine -like '*-u main.py*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+
 cd /d "%ROOT_DIR%"
 "%PY_EXE%" -m py_compile "%ROOT_DIR%bot_monitor.py"
 if errorlevel 1 (

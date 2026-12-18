@@ -18,7 +18,8 @@ def build_help_embed() -> discord.Embed:
     embed.add_field(
         name="🛠️ Tools",
         value=(
-            "**`!imagine [prompt]`** — Gambar otomatis suasana saat ini (atau prompt custom)\n"
+            "**`!imagine`** — Gambar otomatis kejadian & suasana saat ini\n"
+            "**`!generate_image <prompt>`** — Generate gambar custom dari prompt\n"
             "**`!sweep`** — Bersihkan chat Discord, memori AI tetap ada\n"
             "**`!reset`** — Reset obrolan AI tanpa hapus chat Discord\n"
             "**`!clear`** — Hapus seluruh chat Discord & reset memori AI\n\u200b"

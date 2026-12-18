@@ -207,6 +207,17 @@ class PerchanceBridgeClient:
             pass
         return ""
 
+    async def ambil_pesan_terakhir(self, chat_id: str, limit: int = 6) -> list[dict]:
+        try:
+            res = await self.client.get(f"/v1/chats/{chat_id}/messages")
+            if res.status_code == 200:
+                data = res.json()
+                msgs = data if isinstance(data, list) else data.get("messages", [])
+                return msgs[-limit:] if isinstance(msgs, list) else []
+        except httpx.HTTPError:
+            pass
+        return []
+
     async def ambil_dan_ringkas_memori(self, chat_id: str) -> str:
         try:
             await self.client.post(f"/v1/chats/{chat_id}/memory/summarize", json={})
@@ -221,6 +232,51 @@ class PerchanceBridgeClient:
         if res.status_code in (400, 422):
             res = await self.client.put(f"/v1/chats/{chat_id}/memory", json={"text": memory_text})
         res.raise_for_status()
+
+    async def susun_prompt_gambar(self, context_text: str) -> str:
+        """Mengubah kejadian RP saat ini menjadi prompt visual bahasa Inggris tanpa mengotori chat RP."""
+        async with self._painter_lock:
+            if not self._painter_char_id:
+                res = await self.client.post(
+                    "/v1/characters",
+                    json={
+                        "name": "ScenePainter",
+                        "description": "Expert visual scene prompt writer for anime illustrations.",
+                        "instruction": (
+                            "Convert the given roleplay moment into ONE concise English image-generation prompt "
+                            "(50-90 words). MUST include: character appearance & outfit, facial expression, "
+                            "current pose/action, exact location/setting, time of day, lighting, and atmosphere. "
+                            "Output ONLY the visual prompt text, no quotes, no explanation."
+                        ),
+                        "reminder": "Output ONLY the English visual prompt.",
+                        "greeting": "",
+                        "strict_rules": ["Output only one English image prompt."],
+                    },
+                )
+                res.raise_for_status()
+                self._painter_char_id = res.json()["id"]
+
+            try:
+                chat_id = await self.buat_chat(self._painter_char_id, "ScenePainterTemp", "Director")
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 404:
+                    self._painter_char_id = None
+                    return ""
+                raise
+
+            try:
+                prompt = await self.kirim_pesan_dan_generate(
+                    chat_id=chat_id,
+                    char_name="ScenePainter",
+                    user_name="Director",
+                    teks_user=context_text,
+                )
+                return prompt.strip().strip('"')
+            finally:
+                try:
+                    await self.hapus_chat(chat_id)
+                except httpx.HTTPError:
+                    pass
 
     async def generate_image(self, chat_id: str | None, prompt: str) -> tuple[bytes | None, str | None]:
         payload = {"prompt": prompt, "shape": "square", "resolution": "768x768"}
@@ -274,6 +330,9 @@ class CharacterBot(discord.Client):
         self.trigger_names: list[str] = []
         self.trigger_patterns: list[re.Pattern] = []
         self._refresh_triggers(force=True)
+
+        self._painter_char_id: str | None = None
+        self._painter_lock = asyncio.Lock()
 
     def _refresh_triggers(self, force: bool = False) -> None:
         current_mtime = TRIGGER_PATH.stat().st_mtime if TRIGGER_PATH.exists() else None
@@ -425,23 +484,6 @@ class CharacterBot(discord.Client):
                 print(f"[AVATAR] Foto profil {self.char_data['name']} berhasil dipasang!")
             except Exception as e:
                 print(f"[INFO] Lewati update avatar {self.char_data['name']}: {e}")
-
-    async def ambil_memori(self, chat_id: str) -> str:
-        ...
-        return ""
-
-    async def ambil_pesan_terakhir(self, chat_id: str, limit: int = 6) -> list[dict]:
-        try:
-            res = await self.client.get(f"/v1/chats/{chat_id}/messages")
-            if res.status_code == 200:
-                data = res.json()
-                msgs = data if isinstance(data, list) else data.get("messages", [])
-                return msgs[-limit:] if isinstance(msgs, list) else []
-        except httpx.HTTPError:
-            pass
-        return []
-
-    async def ambil_dan_ringkas_memori(self, chat_id: str) -> str:
 
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or self.user is None:
