@@ -97,6 +97,39 @@ def test_runtime_settings_vn_default_off_dan_persist(tmp_path, monkeypatch):
     assert runtime_settings.is_vn_enabled() is False
 
 
+def test_runtime_settings_dialogue_length_default_dan_validasi(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime_settings, "SETTINGS_PATH", tmp_path / "runtime.json")
+    monkeypatch.setattr(runtime_settings, "RP_DIALOGUE_LENGTH_DEFAULT", "medium")
+    assert runtime_settings.get_dialogue_length() == "medium"
+    assert runtime_settings.set_dialogue_length(" Long ") == "long"
+    assert runtime_settings.get_dialogue_length() == "long"
+    assert runtime_settings.set_dialogue_length("entah") == "medium"
+    assert runtime_settings.get_dialogue_length() == "medium"
+    assert (
+        '"dialogue_length": "medium"'
+        in (tmp_path / "runtime.json").read_text(encoding="utf-8")
+    )
+
+
+def test_dialogue_length_instruction_mengikuti_pilihan(monkeypatch):
+    monkeypatch.setattr(runtime_settings, "RP_DIALOGUE_LENGTH_DEFAULT", "medium")
+    short = runtime_settings.dialogue_length_instruction("short")
+    medium = runtime_settings.dialogue_length_instruction("medium")
+    long = runtime_settings.dialogue_length_instruction("long")
+    assert "PENDEK" in short
+    assert "SEDANG" in medium
+    assert "PANJANG" in long
+    assert len({short, medium, long}) == 3
+    assert runtime_settings.dialogue_length_instruction("tidak-valid") == medium
+
+
+def test_gui_roleplay_preview_mencakup_semua_panjang():
+    from tools.monitor import DIALOGUE_PREVIEWS
+
+    assert set(DIALOGUE_PREVIEWS) == set(runtime_settings.DIALOGUE_LENGTHS)
+    assert all(DIALOGUE_PREVIEWS[length].strip() for length in DIALOGUE_PREVIEWS)
+
+
 class FakeReplyMessage:
     def __init__(self):
         self.replies = []

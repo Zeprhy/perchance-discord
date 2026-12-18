@@ -1,5 +1,6 @@
 import asyncio
 
+import core.bot as bot_module
 from core.bot import CharacterBot
 
 
@@ -114,7 +115,10 @@ async def test_kirim_dan_balas_streaming_preview_lalu_kirim_hasil_terformat():
     assert bot._last_reply_messages[message.channel.id] is final
 
 
-async def test_kirim_dan_balas_mengirim_konteks_grup_ke_generate():
+async def test_kirim_dan_balas_mengirim_konteks_grup_ke_generate(monkeypatch):
+    monkeypatch.setattr(
+        bot_module, "dialogue_length_instruction", lambda: "PANJANG DIALOG"
+    )
     bridge = StreamingBridge()
     bot = _bot(bridge, group=FakeGroup())
     message = FakeMessage()
@@ -123,4 +127,21 @@ async def test_kirim_dan_balas_mengirim_konteks_grup_ke_generate():
         bot, message, "Halo Seika", "Ayu", "cewek"
     )
 
-    assert bridge.extra_instructions == ["KONTEKS GRUP"]
+    assert bridge.extra_instructions == ["KONTEKS GRUP\n\nPANJANG DIALOG"]
+
+
+async def test_kirim_dan_balas_tanpa_format_rp_tidak_mengirim_instruksi_panjang(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        bot_module, "dialogue_length_instruction", lambda: "PANJANG DIALOG"
+    )
+    bridge = StreamingBridge()
+    bot = _bot(bridge)
+    message = FakeMessage()
+
+    await CharacterBot.kirim_dan_balas(
+        bot, message, "Halo Seika", "Ayu", "cewek", format_rp=False
+    )
+
+    assert bridge.extra_instructions == [""]

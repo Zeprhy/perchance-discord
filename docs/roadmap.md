@@ -55,3 +55,26 @@
   preview, backoff bertahap (2s → 5s → 10s), cek balasan tersimpan pada putus
   koneksi, serta shared turn lock antar-bot agar satu giliran kirim+generate
   tidak diselingi bot lain. `bridge/` tidak diubah.
+
+## GUI Bot Monitor — Pengaturan Roleplay (selesai)
+
+- **Tema warm minimalist**: palet warna dan komponen tombol/kartu dipisah ke
+  `tools/monitor_theme.py`; font default `Segoe UI`, latar `#F6EFE6`, kartu
+  `#FFF9F2`, aksen `#C96F4A`.
+- **Dua halaman**: dashboard (status API/bot dalam bahasa Indonesia, health
+  server, log, restart, terminate) dan halaman **Pengaturan Roleplay** yang
+  dibuka lewat kartu `🎭 Pengaturan Roleplay`. Tombol `← Kembali` tersedia di
+  pojok kiri atas halaman roleplay.
+- **Panjang dialog RP**: pilihan `Pendek` / `Sedang` / `Panjang` disimpan lewat
+  `core/runtime_settings.py` (`get_dialogue_length`,
+  `set_dialogue_length`, `dialogue_length_instruction`) ke
+  `history/runtime_settings.json` bersama toggle `!vn`, sehingga bot membacanya
+  langsung di setiap giliran RP tanpa restart. Default awal dari
+  `RP_DIALOGUE_LENGTH` (`.env.example`).
+- **Instruksi prompt**: saat `format_rp=True`, `core/bot.py` menambahkan
+  instruksi `[PANJANG DIALOG: ...]` ke `extra_instruction`; instruksi mode
+  khusus yang meminta lebih singkat (mis. `!tod`, `!sleep`) tetap diutamakan.
+  Aturan default di `behaviour/GlobalSystemPrompt.txt` dilonggarkan agar tidak
+  melawan pengaturan runtime.
+- **Test**: getter/setter/validasi panjang dialog, mapping instruksi, preview
+  GUI, dan pengiriman instruksi panjang ke generate (`124 passed`).

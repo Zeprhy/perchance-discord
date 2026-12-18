@@ -29,7 +29,7 @@ from core.prompts import (
     load_user_persona,
 )
 from core.routing import choose_responder, parse_command
-from core.runtime_settings import is_vn_enabled
+from core.runtime_settings import dialogue_length_instruction, is_vn_enabled
 from core.session import CharacterSession
 from core.triggers import TriggerRegistry
 from core.vn_choices import VN_INSTRUCTION, parse_vn_choices
@@ -355,11 +355,15 @@ class CharacterBot(discord.Client):
                     if callable(context_fn):
                         roleplay_context = context_fn(user_name) or ""
                     vn_enabled = format_rp and is_vn_enabled()
+                    dialogue_instruction = (
+                        dialogue_length_instruction() if format_rp else ""
+                    )
                     extra_parts = [
                         part.strip()
                         for part in (
                             group_context,
                             roleplay_context,
+                            dialogue_instruction,
                             VN_INSTRUCTION if vn_enabled else "",
                         )
                         if part and part.strip()

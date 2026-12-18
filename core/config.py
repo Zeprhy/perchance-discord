@@ -84,6 +84,11 @@ SLEEP_ENERGY_RESTORE = env_int("SLEEP_ENERGY_RESTORE", 100)
 # Default awal mode tombol pilihan Visual Novel (default off; bisa diubah via !vn).
 VN_ENABLED_DEFAULT = env_bool("VN_ENABLED", False)
 
+# Panjang dialog RP default; bisa diubah dari GUI Bot Monitor (!text tetap pendek).
+RP_DIALOGUE_LENGTH_DEFAULT = env_str("RP_DIALOGUE_LENGTH", "medium").strip().lower()
+if RP_DIALOGUE_LENGTH_DEFAULT not in {"short", "medium", "long"}:
+    RP_DIALOGUE_LENGTH_DEFAULT = "medium"
+
 DEFAULT_USER_NAME = env_str("DEFAULT_USER_NAME", "User") or "User"
 DEFAULT_USER_PERSONA = env_str("DEFAULT_USER_PERSONA", "")
 

@@ -41,6 +41,12 @@ bot_monitor.py   Entry point GUI Bot Monitor
    `python bot_monitor.py`.
 
 Bot Monitor akan menyalakan bridge, menunggu `/v1/health`, lalu menyalakan bot Discord.
+GUI terdiri dari dua halaman bertema warm minimalist: dashboard status/kontrol proses dan
+halaman **Pengaturan Roleplay** (tombol kartu `🎭 Pengaturan Roleplay` dengan tombol
+`← Kembali` di kiri atas). Halaman roleplay mengatur panjang dialog RP
+(`Pendek` / `Sedang` / `Panjang`) lengkap dengan contoh hasil; pilihan disimpan ke
+`history/runtime_settings.json` dan langsung dipakai bot pada balasan RP berikutnya tanpa
+restart. Mode khusus seperti `!text` tetap memakai gaya singkatnya sendiri.
 Bridge juga bisa dijalankan manual dari folder `bridge/`:
 
 ```
@@ -69,6 +75,7 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `ENERGY_LOW_THRESHOLD` | `20` | Ambang energi rendah yang memicu mood `Ngantuk` |
 | `SLEEP_ENERGY_RESTORE` | `100` | Energi karakter setelah `!sleep` |
 | `VN_ENABLED` | `false` | Default awal tombol pilihan Visual Novel (bisa diubah lewat `!vn on/off`) |
+| `RP_DIALOGUE_LENGTH` | `medium` | Default awal panjang dialog RP (`short`/`medium`/`long`); bisa diubah dari GUI Bot Monitor |
 | `DEFAULT_USER_NAME` | `User` | Nama user default bila `UserPersona.txt` kosong |
 | `DEFAULT_USER_PERSONA` | kosong | Deskripsi user default |
 
