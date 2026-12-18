@@ -57,6 +57,20 @@ def build_help_embed() -> discord.Embed:
         inline=False,
     )
 
+    embed.add_field(
+        name="💞 Affinity & World State",
+        value=(
+            "Gift menaikkan **Affinity**, Punishment menurunkannya "
+            "(*Dingin → Canggung → Kenalan → Akrab → Dekat*).\n"
+            "**`!scene <latar>`** memperbarui lokasi & suasana dunia.\n"
+            "**`!timeskip <waktu>`** memperbarui waktu dunia.\n"
+            "Tombol di balasan RP: **🔄 Regenerate**, **▶️ Lanjut**, **🖼️ Imagine**.\n"
+            "**`!profile`** menampilkan **Affinity** & **World State**.\n"
+            "**`!clear`** mereset affinity & world state; **`!sweep`** mempertahankannya.\u200b"
+        ),
+        inline=False,
+    )
+
     embed.set_footer(
         text=(
             "Tips: mention/reply karakter untuk memilih; tanpa mention = karakter utama. "

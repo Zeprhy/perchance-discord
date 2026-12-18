@@ -30,6 +30,7 @@ from core.routing import choose_responder, parse_command
 from core.session import CharacterSession
 from core.triggers import TriggerRegistry
 from ui.formatter import send_formatted_reply
+from ui.views import RPResponseView
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,7 @@ class CharacterBot(discord.Client):
         self.is_primary = is_primary
         self.turn_lock = asyncio.Lock()
         self._last_reply_messages: dict[int, Any] = {}
+        self._active_views: dict[int, tuple[Any, Any]] = {}
         self._orphan_cleanup_attempted = False
 
         self._trigger_signature: Optional[tuple[int, int]] = None
@@ -188,7 +190,13 @@ class CharacterBot(discord.Client):
                     code = exc.response.status_code
                 else:
                     code = exc.status_code
-                if code in (429, 502, 503) and attempt < 2:
+                # Client bridge asli sudah retry 502/503/504/timeout/connect.
+                retry_codes = (
+                    (429,)
+                    if getattr(self.bridge, "handles_transient_retry", False)
+                    else (429, 502, 503)
+                )
+                if code in retry_codes and attempt < 2:
                     logger.warning(
                         "[RETRY %s] Generate HTTP %s, percobaan %d",
                         self.card["name"],
@@ -285,6 +293,16 @@ class CharacterBot(discord.Client):
                             message.channel,
                             exclude_message_id=getattr(message, "id", None),
                         )
+                    roleplay_context = ""
+                    context_fn = getattr(self.session, "roleplay_context", None)
+                    if callable(context_fn):
+                        roleplay_context = context_fn(user_name) or ""
+                    extra_parts = [
+                        part.strip()
+                        for part in (group_context, roleplay_context)
+                        if part and part.strip()
+                    ]
+                    extra_instruction = "\n\n".join(extra_parts)
                     use_stream = bool(
                         STREAM_REPLIES
                         and hasattr(self.bridge, "generate_balasan_stream")
@@ -294,7 +312,7 @@ class CharacterBot(discord.Client):
                         user_name,
                         user_persona,
                         prompt_text,
-                        extra_instruction=group_context,
+                        extra_instruction=extra_instruction,
                         on_token=on_token if use_stream else None,
                     )
                     await cleanup_preview()
@@ -302,13 +320,20 @@ class CharacterBot(discord.Client):
                         balasan = "*(Tidak ada balasan teks yang diterima dari server bridge.)*"
 
                     sent = None
+                    reply_view = None
                     if format_rp:
-                        sent = await send_formatted_reply(message, balasan)
+                        reply_view = RPResponseView(self)
+                        sent = await send_formatted_reply(message, balasan, view=reply_view)
+                        if sent is not None and hasattr(reply_view, "attach_message"):
+                            reply_view.attach_message(sent)
                     else:
                         for i in range(0, len(balasan), 1950):
                             sent = await message.reply(balasan[i : i + 1950])
                     if sent is not None:
-                        self._last_reply_messages[getattr(message.channel, "id", 0)] = sent
+                        channel_id = getattr(message.channel, "id", 0)
+                        self._last_reply_messages[channel_id] = sent
+                        if format_rp and reply_view is not None:
+                            await self._set_active_reply_view(channel_id, sent, reply_view)
                         if notify_group and self.group is not None:
                             self.group.maybe_schedule_reactions(
                                 self,
@@ -358,6 +383,27 @@ class CharacterBot(discord.Client):
                     logger.exception("[ERROR %s] %s", self.card["name"], exc)
                     await message.reply(f"*(Error saat memproses balasan: {type(exc).__name__})*")
                 return None
+
+    async def _set_active_reply_view(
+        self, channel_id: int, message: Any, view: Any
+    ) -> None:
+        """Simpan view terbaru; nonaktifkan tombol pada balasan sebelumnya."""
+        views = getattr(self, "_active_views", None)
+        if views is None:
+            views = {}
+            self._active_views = views
+        previous = views.get(channel_id)
+        if previous is not None:
+            old_message, old_view = previous
+            try:
+                disable = getattr(old_view, "disable_all", None)
+                if callable(disable):
+                    disable()
+                if old_message is not None and old_message is not message:
+                    await old_message.edit(view=old_view)
+            except Exception:
+                pass
+        views[channel_id] = (message, view)
 
     async def on_ready(self) -> None:
         self._refresh_triggers(force=True)

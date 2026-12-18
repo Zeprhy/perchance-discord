@@ -6,6 +6,7 @@ import logging
 import discord
 import httpx
 
+from core.affinity import format_affinity, format_world_state
 from core.prompts import save_user_persona
 from ui.formatter import get_embed_color
 from ui.help import build_help_embed
@@ -131,12 +132,25 @@ async def handle_profile(bot, message: discord.Message, user_name: str) -> None:
     if len(desc) > 260:
         desc = desc[:257] + "..."
 
+    affinity_score = 0
+    world_state: dict = {}
+    if hasattr(bot.session, "affinity"):
+        affinity_score = bot.session.affinity
+    elif isinstance(getattr(bot.session, "state", None), dict):
+        affinity_score = bot.session.state.get("affinity", 0)
+    if hasattr(bot.session, "world_state"):
+        world_state = bot.session.world_state
+    elif isinstance(getattr(bot.session, "state", None), dict):
+        world_state = bot.session.state.get("world_state") or {}
+
     embed = discord.Embed(title=bot.card["name"], description=desc, color=get_embed_color())
     embed.add_field(name="User Aktif", value=user_name, inline=True)
     embed.add_field(
         name="Lorebook", value=f"{len(bot.card.get('lorebook', []))} entri", inline=True
     )
     embed.add_field(name="Trigger", value=", ".join(bot.trigger_names) or "-", inline=False)
+    embed.add_field(name="Affinity", value=format_affinity(affinity_score), inline=True)
+    embed.add_field(name="World State", value=format_world_state(world_state), inline=False)
     embed.add_field(
         name="Memori AI",
         value=(memory_text[:400] + "..." if len(memory_text) > 400 else memory_text)

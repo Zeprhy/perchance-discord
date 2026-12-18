@@ -144,13 +144,18 @@ def build_formatted_payloads(raw_text: str) -> list[dict[str, Any]]:
     return payloads
 
 
-async def send_formatted_reply(message: discord.Message, raw_text: str):
+async def send_formatted_reply(message: discord.Message, raw_text: str, *, view=None):
+    """Kirim balasan terformat; ``view`` opsional ditempel di chunk terakhir."""
+    payloads = build_formatted_payloads(raw_text)
     sent = None
-    for payload in build_formatted_payloads(raw_text):
+    for index, payload in enumerate(payloads):
+        kwargs = {}
+        if view is not None and index == len(payloads) - 1:
+            kwargs["view"] = view
         if "embed" in payload:
-            sent = await message.reply(embed=payload["embed"])
+            sent = await message.reply(embed=payload["embed"], **kwargs)
         else:
-            sent = await message.reply(payload["content"])
+            sent = await message.reply(payload["content"], **kwargs)
     return sent
 
 

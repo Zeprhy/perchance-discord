@@ -80,12 +80,29 @@ async def _kirim_hasil_gambar(
             else:
                 await message.reply("*(Gambar tidak tersedia dari server bridge.)*")
         except httpx.HTTPStatusError as exc:
-            await message.reply(f"*(Gagal generate gambar: HTTP {exc.response.status_code}.)*")
+            detail = ""
+            try:
+                data = exc.response.json()
+                if isinstance(data, dict):
+                    detail = str(data.get("detail") or "").strip()
+            except Exception:
+                detail = (exc.response.text or "").strip()
+            suffix = f" — {detail[:200]}" if detail else ""
+            logger.warning(
+                "[IMAGINE] Bridge HTTP %s: %s",
+                exc.response.status_code,
+                detail or exc.response.text[:300],
+            )
+            await message.reply(
+                f"*(Gagal generate gambar: HTTP {exc.response.status_code}{suffix})*"
+            )
         except Exception as exc:
-            await message.reply(f"*(Gagal generate gambar: {type(exc).__name__}.)*")
+            logger.warning("[IMAGINE] Gagal generate gambar: %s", exc)
+            await message.reply(f"*(Gagal generate gambar: {type(exc).__name__})*")
 
 
-async def handle_imagine(bot, message: discord.Message) -> None:
+async def kirim_imagine(bot, message: discord.Message) -> None:
+    """Logika bersama !imagine dan tombol 🖼️ Imagine."""
     async with bot.turn_lock:
         chat_id = bot.session.chat_id
         riwayat = await _kumpulkan_riwayat(bot, message, chat_id)
@@ -93,6 +110,10 @@ async def handle_imagine(bot, message: discord.Message) -> None:
         await _kirim_hasil_gambar(
             message, chat_id, bot.bridge, prompt_final, "*Ilustrasi kejadian saat ini:*"
         )
+
+
+async def handle_imagine(bot, message: discord.Message) -> None:
+    await kirim_imagine(bot, message)
 
 
 async def handle_generate_image(bot, message: discord.Message, arg: str) -> None:

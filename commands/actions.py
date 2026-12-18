@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import inspect
 import re
 
 import discord
+
+from core.affinity import affinity_delta_for_action
 
 # Format: "command": (butuh_item_hadiah, label_aksi, template_default)
 ACTION_DEFS: dict[str, tuple[bool, str, str]] = {
@@ -69,6 +72,19 @@ def _pisahkan_arg_dan_prompt(raw_arg: str) -> tuple[str, str]:
     return raw_arg.strip(), ""
 
 
+async def _sesuaikan_afinitas(bot, canonical_cmd: str) -> None:
+    delta = affinity_delta_for_action(canonical_cmd)
+    if not delta:
+        return
+    session = getattr(bot, "session", None)
+    adjust = getattr(session, "adjust_affinity", None)
+    if not callable(adjust):
+        return
+    result = adjust(delta)
+    if inspect.isawaitable(result):
+        await result
+
+
 async def handle_action_command(
     bot,
     message: discord.Message,
@@ -125,5 +141,6 @@ async def handle_action_command(
         f"perasaan, dan dialog {char_name} yang natural sesuai kepribadiannya.]"
     )
 
+    await _sesuaikan_afinitas(bot, canonical)
     await bot.kirim_dan_balas(message, prompt_text, user_name, user_persona, format_rp=True)
     return True

@@ -6,6 +6,12 @@ from typing import Any, Optional
 
 import httpx
 
+from core.affinity import (
+    build_roleplay_context,
+    clamp_affinity,
+    default_world_state,
+    normalize_world_state,
+)
 from core.bridge_client import PerchanceBridgeClient
 from core.card import (
     card_hash as hitung_card_hash,
@@ -35,6 +41,8 @@ class CharacterSession:
         self.bridge = bridge
         self.state_store = StateStore(state_path)
         self.state = self.state_store.load()
+        self.state["affinity"] = clamp_affinity(self.state.get("affinity", 0))
+        self.state["world_state"] = normalize_world_state(self.state.get("world_state"))
         self._lock = asyncio.Lock()
 
     @property
@@ -47,6 +55,58 @@ class CharacterSession:
 
     def _save(self) -> None:
         self.state_store.save(self.state)
+
+    @property
+    def affinity(self) -> int:
+        return clamp_affinity(self.state.get("affinity", 0))
+
+    @property
+    def world_state(self) -> dict[str, str]:
+        return normalize_world_state(self.state.get("world_state"))
+
+    def adjust_affinity(self, delta: int) -> int:
+        score = clamp_affinity(self.affinity + int(delta))
+        self.state["affinity"] = score
+        self._save()
+        return score
+
+    def set_world_state(
+        self,
+        *,
+        location: str | None = None,
+        time_of_day: str | None = None,
+        atmosphere: str | None = None,
+    ) -> dict[str, str]:
+        world = self.world_state
+        if location is not None:
+            world["location"] = str(location).strip()
+        if time_of_day is not None:
+            world["time_of_day"] = str(time_of_day).strip()
+        if atmosphere is not None:
+            world["atmosphere"] = str(atmosphere).strip()
+        self.state["world_state"] = world
+        self._save()
+        return world
+
+    def reset_affinity_world(self) -> None:
+        self.state["affinity"] = 0
+        self.state["world_state"] = default_world_state()
+        self._save()
+
+    def roleplay_context(self, user_name: str = "") -> str:
+        return build_roleplay_context(
+            self.affinity,
+            self.world_state,
+            user_name=user_name,
+            char_name=self.card.get("name", ""),
+        )
+
+    def _gabung_extra(self, user_name: str, extra_instruction: str = "") -> str:
+        context = self.roleplay_context(user_name)
+        extra = (extra_instruction or "").strip()
+        if extra and context:
+            return f"{extra}\n\n{context}"
+        return extra or context
 
     def _reset_remote_ids(self) -> None:
         self.state.pop("remote_char_id", None)
@@ -277,6 +337,8 @@ class CharacterSession:
         async with self._lock:
             await self._delete_remote(self.state.get("chat_id"), self.state.get("remote_char_id"))
             self._reset_remote_ids()
+            self.state["affinity"] = 0
+            self.state["world_state"] = default_world_state()
             self._save()
 
     async def memory(self) -> str:
@@ -373,7 +435,9 @@ class CharacterSession:
             new_chat = await self._buat_chat_klon(meta, remaining)
             try:
                 balasan = await self.bridge.generate_balasan(
-                    new_chat, self.card["name"], extra_instruction=extra_instruction
+                    new_chat,
+                    self.card["name"],
+                    extra_instruction=self._gabung_extra(user_name, extra_instruction),
                 )
             except BaseException:
                 await self._hapus_chat_aman(new_chat)
@@ -407,6 +471,7 @@ class CharacterSession:
             )
             if instruction.strip():
                 extra += f" Arahan tambahan: {instruction.strip()}"
+            extra = self._gabung_extra(user_name, extra)
 
             continuation = (
                 await self.bridge.generate_balasan(
