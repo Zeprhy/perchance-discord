@@ -7,8 +7,9 @@ set "PY_DIR=C:\SoftwareTambahanGw\Phyton"
 set "PYW_EXE=%PY_DIR%\pythonw.exe"
 set "PY_EXE=%PY_DIR%\python.exe"
 
-set "BRAVE_EXE=C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"
-set "BRAVE_PROFILE=%LOCALAPPDATA%\BraveSoftware\Brave-Bot-Profile"
+set "EDGE_EXE=C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+if not exist "%EDGE_EXE%" set "EDGE_EXE=C:\Program Files\Microsoft\Edge\Application\msedge.exe"
+set "EDGE_PROFILE=%LOCALAPPDATA%\Microsoft\Edge\Edge-Bot-Profile"
 set "CDP_PORT=9222"
 set "VERIFY_URL=https://text-generation.perchance.org/embed?thread=0"
 
@@ -35,26 +36,26 @@ if not exist "%ROOT_DIR%bot_monitor.py" (
 
 set "BOT_PYTHON_EXE=%PY_EXE%"
 
-:: --- 2. Validator: Tutup Brave Bot lama sampai benar-benar mati ---
-if not exist "%BRAVE_EXE%" (
-    echo [WARN] brave.exe tidak ditemukan, lanjut buka Bot Monitor...
+:: --- 2. Validator: Tutup Edge Bot lama sampai benar-benar mati ---
+if not exist "%EDGE_EXE%" (
+    echo [WARN] msedge.exe tidak ditemukan, lanjut buka Bot Monitor...
     goto :START_MONITOR
 )
 
-echo Mengecek Brave Verify/Bot yang masih terbuka sebelumnya...
-powershell -NoProfile -Command "$closed = $false; $targets = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'brave.exe' -and ($_.CommandLine -like '*Brave-Bot-Profile*' -or $_.CommandLine -like '*--remote-debugging-port=%CDP_PORT%*') }; if ($targets) { $closed = $true; $targets | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; Start-Sleep -Milliseconds 1500; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'brave.exe' -and ($_.CommandLine -like '*Brave-Bot-Profile*' -or $_.CommandLine -like '*--remote-debugging-port=%CDP_PORT%*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; for ($i=0; $i -lt 15; $i++) { $left = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'brave.exe' -and ($_.CommandLine -like '*Brave-Bot-Profile*' -or $_.CommandLine -like '*--remote-debugging-port=%CDP_PORT%*') }; if (-not $left) { break }; Start-Sleep -Milliseconds 300 } }; if ($closed) { exit 10 } else { exit 0 }" >nul 2>&1
+echo Mengecek Edge Verify/Bot yang masih terbuka sebelumnya...
+powershell -NoProfile -Command "$closed = $false; $targets = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'msedge.exe' -and ($_.CommandLine -like '*Edge-Bot-Profile*' -or $_.CommandLine -like '*--remote-debugging-port=%CDP_PORT%*') }; if ($targets) { $closed = $true; $targets | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; Start-Sleep -Milliseconds 1500; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'msedge.exe' -and ($_.CommandLine -like '*Edge-Bot-Profile*' -or $_.CommandLine -like '*--remote-debugging-port=%CDP_PORT%*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; for ($i=0; $i -lt 15; $i++) { $left = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'msedge.exe' -and ($_.CommandLine -like '*Edge-Bot-Profile*' -or $_.CommandLine -like '*--remote-debugging-port=%CDP_PORT%*') }; if (-not $left) { break }; Start-Sleep -Milliseconds 300 } }; if ($closed) { exit 10 } else { exit 0 }" >nul 2>&1
 
 if errorlevel 10 (
-    echo [INFO] Brave Verify/Bot sebelumnya sudah ditutup.
+    echo [INFO] Edge Verify/Bot sebelumnya sudah ditutup.
 )
 
 :: Bersihkan penanda crash & matikan restore tab lama agar langsung buka VERIFY_URL
-powershell -NoProfile -Command "$pref = '%BRAVE_PROFILE%\Default\Preferences'; if (Test-Path $pref) { $txt = [System.IO.File]::ReadAllText($pref); $new = $txt -replace '\"exit_type\":\"Crashed\"', '\"exit_type\":\"Normal\"' -replace '\"exited_cleanly\":false', '\"exited_cleanly\":true' -replace '\"restore_on_startup\":\d+', '\"restore_on_startup\":5'; if ($new -ne $txt) { [System.IO.File]::WriteAllText($pref, $new) } }" >nul 2>&1
+powershell -NoProfile -Command "$pref = '%EDGE_PROFILE%\Default\Preferences'; if (Test-Path $pref) { $txt = [System.IO.File]::ReadAllText($pref); $new = $txt -replace '\"exit_type\":\"Crashed\"', '\"exit_type\":\"Normal\"' -replace '\"exited_cleanly\":false', '\"exited_cleanly\":true' -replace '\"restore_on_startup\":\d+', '\"restore_on_startup\":5'; if ($new -ne $txt) { [System.IO.File]::WriteAllText($pref, $new) } }" >nul 2>&1
 
-:: --- 3. Buka ulang Brave CDP langsung ke tab Verify + Validasi endpoint CDP ---
-if not exist "%BRAVE_PROFILE%" mkdir "%BRAVE_PROFILE%"
-echo Menyalakan Brave langsung ke tab Verify port %CDP_PORT%...
-start "Brave-Bot-CDP" "%BRAVE_EXE%" --remote-debugging-port=%CDP_PORT% --user-data-dir="%BRAVE_PROFILE%" --no-first-run --hide-crash-restore-bubble "%VERIFY_URL%"
+:: --- 3. Buka ulang Edge CDP langsung ke tab Verify + Validasi endpoint CDP ---
+if not exist "%EDGE_PROFILE%" mkdir "%EDGE_PROFILE%"
+echo Menyalakan Edge langsung ke tab Verify port %CDP_PORT%...
+start "Edge-Bot-CDP" "%EDGE_EXE%" --remote-debugging-port=%CDP_PORT% --user-data-dir="%EDGE_PROFILE%" --no-first-run --no-default-browser-check --disable-sync --hide-crash-restore-bubble "%VERIFY_URL%"
 
 set /a TRIES=0
 :WAIT_CDP
@@ -62,7 +63,7 @@ set /a TRIES+=1
 timeout /t 1 /nobreak >nul
 powershell -NoProfile -Command "try { $r = Invoke-RestMethod -Uri 'http://127.0.0.1:%CDP_PORT%/json/version' -TimeoutSec 2; if ($r.webSocketDebuggerUrl) { exit 0 } } catch {}; exit 1" >nul 2>&1
 if not errorlevel 1 (
-    echo [OK] Brave CDP tervalidasi aktif di port %CDP_PORT% - percobaan ke-%TRIES%.
+    echo [OK] Edge CDP tervalidasi aktif di port %CDP_PORT% - percobaan ke-%TRIES%.
     goto :START_MONITOR
 )
 if %TRIES% LSS 20 goto :WAIT_CDP
