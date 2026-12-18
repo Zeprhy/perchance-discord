@@ -5,7 +5,6 @@ import discord
 DESIGN_DIR = Path(__file__).resolve().parent
 STYLE_PATH = DESIGN_DIR / "style.txt"
 
-# Menangkap dialog di dalam tanda kutip (termasuk jika LLM terlanjur membungkus dengan **)
 DIALOG_RE = re.compile(r'(?:\*\*)?[“"]([^"\n”]+)[”"](?:\*\*)?')
 
 
@@ -21,6 +20,14 @@ def load_style_config() -> dict[str, str]:
         key, val = stripped.split("=", 1)
         cfg[key.strip().lower()] = val.strip().lower()
     return cfg
+
+
+def get_embed_color() -> int:
+    cfg = load_style_config()
+    try:
+        return int(cfg.get("embed_color", "2b2d31").lstrip("#"), 16)
+    except ValueError:
+        return 0x2B2D31
 
 
 def parse_rp_segments(raw_text: str) -> list[tuple[str, str]]:
@@ -86,10 +93,8 @@ def format_rp_lines(raw_text: str, mode: str) -> list[str]:
     for kind, content in segments:
         if mode == "ansi":
             if kind == "action":
-                # Abu-abu redup (dark theme)
                 lines.append(f"\u001b[0;30m*{content}*\u001b[0m")
             else:
-                # Putih terang + bold
                 lines.append(f'\u001b[1;37m"{content}"\u001b[0m')
         elif mode == "plain":
             if kind == "action":
@@ -97,7 +102,6 @@ def format_rp_lines(raw_text: str, mode: str) -> list[str]:
             else:
                 lines.append(f'**"{content}"**')
         else:
-            # blockquote & embed
             if kind == "action":
                 lines.append(f"> *{content}*")
             else:
@@ -110,7 +114,6 @@ async def send_formatted_reply(message: discord.Message, raw_text: str) -> None:
     cfg = load_style_config()
     mode = cfg.get("mode", "blockquote")
 
-    # Jika jawaban OOC murni (diawali OOC), kirim normal tanpa format RP
     if re.match(r"^\(?\[?OOC\b", raw_text.strip(), flags=re.IGNORECASE):
         for chunk in _chunk_lines(raw_text.strip().splitlines(), 1950):
             await message.reply(chunk)
@@ -119,11 +122,7 @@ async def send_formatted_reply(message: discord.Message, raw_text: str) -> None:
     lines = format_rp_lines(raw_text, mode)
 
     if mode == "embed":
-        try:
-            color_val = int(cfg.get("embed_color", "2b2d31").lstrip("#"), 16)
-        except ValueError:
-            color_val = 0x2B2D31
-
+        color_val = get_embed_color()
         for chunk in _chunk_lines(lines, 3900):
             embed = discord.Embed(description=chunk, color=color_val)
             await message.reply(embed=embed)
@@ -134,6 +133,5 @@ async def send_formatted_reply(message: discord.Message, raw_text: str) -> None:
             await message.reply(f"```ansi\n{chunk}\n```")
         return
 
-    # mode blockquote / plain
     for chunk in _chunk_lines(lines, 1950):
         await message.reply(chunk)

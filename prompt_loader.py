@@ -7,6 +7,14 @@ USER_PERSONA_PATH = BEHAVIOUR_DIR / "UserPersona.txt"
 TRIGGER_PATH = BEHAVIOUR_DIR / "Trigger.txt"
 
 
+def replace_placeholders(teks: str, char_name: str = "", user_name: str = "") -> str:
+    if char_name:
+        teks = teks.replace("{{char}}", char_name).replace("{{Char}}", char_name)
+    if user_name:
+        teks = teks.replace("{{user}}", user_name).replace("{{User}}", user_name)
+    return teks
+
+
 def load_global_system_prompt(char_name: str = "", user_name: str = "") -> str:
     if not GLOBAL_PROMPT_PATH.exists():
         return ""
@@ -15,12 +23,7 @@ def load_global_system_prompt(char_name: str = "", user_name: str = "") -> str:
     if not content:
         return ""
 
-    if char_name:
-        content = content.replace("{{char}}", char_name).replace("{{Char}}", char_name)
-    if user_name:
-        content = content.replace("{{user}}", user_name).replace("{{User}}", user_name)
-
-    return content
+    return replace_placeholders(content, char_name=char_name, user_name=user_name)
 
 
 def merge_rules(base_rules: list[str] | None, global_prompt: str) -> list[str]:

@@ -1,18 +1,12 @@
 import discord
-from .rp_formatter import load_style_config
+from .rp_formatter import get_embed_color
 
 
 def build_help_embed() -> discord.Embed:
-    cfg = load_style_config()
-    try:
-        color_val = int(cfg.get("embed_color", "2b2d31").lstrip("#"), 16)
-    except ValueError:
-        color_val = 0x2B2D31
-
     embed = discord.Embed(
         title="Panduan Perintah Bot RP",
         description="**`!help`** — Menampilkan daftar semua fitur dan kegunaannya.\n\u200b",
-        color=color_val,
+        color=get_embed_color(),
     )
 
     embed.add_field(
