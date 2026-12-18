@@ -8,3 +8,13 @@ mode = blockquote
 
 # Warna garis kiri jika mode = embed (format hex, contoh: 2b2d31 atau 5865f2)
 embed_color = 2b2d31
+
+# Opsional: warna embed dinamis mengikuti mood karakter (format hex).
+# Set dynamic_mood_color = false untuk selalu memakai embed_color di atas.
+# dynamic_mood_color = true
+# mood_senang = f1c40f
+# mood_salting = eb459e
+# mood_kesal = e74c3c
+# mood_sedih = 5865f2
+# mood_ngantuk = 9b59b6
+# mood_serius = 1abc9c

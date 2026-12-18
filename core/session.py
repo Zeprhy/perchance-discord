@@ -6,12 +6,6 @@ from typing import Any, Optional
 
 import httpx
 
-from core.affinity import (
-    build_roleplay_context,
-    clamp_affinity,
-    default_world_state,
-    normalize_world_state,
-)
 from core.bridge_client import PerchanceBridgeClient
 from core.card import (
     card_hash as hitung_card_hash,
@@ -19,8 +13,27 @@ from core.card import (
     siapkan_semua_lore,
     susun_instruction,
 )
-from core.config import CHAT_SETTINGS, CHAT_SETTINGS_VERSION, CHAT_TITLE_PREFIX
+from core.config import (
+    CHAT_SETTINGS,
+    CHAT_SETTINGS_VERSION,
+    CHAT_TITLE_PREFIX,
+    ENERGY_DECAY_PER_TURN,
+)
 from core.prompts import load_global_system_prompt, merge_rules
+from core.rpg_state import (
+    apply_action_effects,
+    apply_turn_effects,
+    build_roleplay_context,
+    clamp_affinity,
+    clamp_energy,
+    clamp_jealousy,
+    clamp_trust,
+    default_gameplay_state,
+    normalize_gameplay_state,
+    normalize_mood,
+    normalize_text,
+    normalize_world_state,
+)
 from core.state import StateStore
 
 logger = logging.getLogger(__name__)
@@ -41,8 +54,7 @@ class CharacterSession:
         self.bridge = bridge
         self.state_store = StateStore(state_path)
         self.state = self.state_store.load()
-        self.state["affinity"] = clamp_affinity(self.state.get("affinity", 0))
-        self.state["world_state"] = normalize_world_state(self.state.get("world_state"))
+        self.state.update(normalize_gameplay_state(self.state))
         self._lock = asyncio.Lock()
 
     @property
@@ -57,6 +69,10 @@ class CharacterSession:
         self.state_store.save(self.state)
 
     @property
+    def gameplay_state(self) -> dict[str, Any]:
+        return normalize_gameplay_state(self.state)
+
+    @property
     def affinity(self) -> int:
         return clamp_affinity(self.state.get("affinity", 0))
 
@@ -64,11 +80,72 @@ class CharacterSession:
     def world_state(self) -> dict[str, str]:
         return normalize_world_state(self.state.get("world_state"))
 
+    @property
+    def mood(self) -> str:
+        return normalize_mood(self.state.get("mood"))
+
+    @property
+    def energy(self) -> int:
+        return clamp_energy(self.state.get("energy"))
+
+    @property
+    def trust(self) -> int:
+        return clamp_trust(self.state.get("trust"))
+
+    @property
+    def jealousy(self) -> int:
+        return clamp_jealousy(self.state.get("jealousy"))
+
+    @property
+    def outfit(self) -> str:
+        return normalize_text(self.state.get("outfit", ""))
+
+    @property
+    def mode(self) -> str:
+        return normalize_text(self.state.get("mode", ""))
+
+    def _terapkan_efek(self, efek: dict[str, Any]) -> None:
+        if not efek:
+            return
+        if all(self.state.get(key) == value for key, value in efek.items()):
+            return
+        self.state.update(efek)
+        self._save()
+
     def adjust_affinity(self, delta: int) -> int:
         score = clamp_affinity(self.affinity + int(delta))
-        self.state["affinity"] = score
-        self._save()
+        self._terapkan_efek({"affinity": score})
         return score
+
+    def apply_action(self, canonical_cmd: str) -> None:
+        """Terapkan efek Gift/Punishment ke affinity, mood, energy, trust, jealousy."""
+        self._terapkan_efek(apply_action_effects(self.state, canonical_cmd))
+
+    def apply_turn(
+        self, other_names: list[str] | None = None, *, decay: int | None = None
+    ) -> None:
+        """Terapkan efek giliran RP: energy berkurang, mention karakter lain memicu cemburu."""
+        self._terapkan_efek(
+            apply_turn_effects(
+                self.state,
+                other_names=other_names,
+                decay=ENERGY_DECAY_PER_TURN if decay is None else decay,
+            )
+        )
+
+    def set_outfit(self, value: str) -> str:
+        outfit = normalize_text(value)
+        if self.state.get("outfit") != outfit:
+            self.state["outfit"] = outfit
+            self._save()
+        return outfit
+
+    def set_mode(self, value: str) -> str:
+        mode = normalize_text(value)
+        if self.state.get("mode") != mode:
+            self.state["mode"] = mode
+            self._save()
+        return mode
 
     def set_world_state(
         self,
@@ -84,19 +161,23 @@ class CharacterSession:
             world["time_of_day"] = str(time_of_day).strip()
         if atmosphere is not None:
             world["atmosphere"] = str(atmosphere).strip()
+        world = normalize_world_state(world)
         self.state["world_state"] = world
         self._save()
         return world
 
     def reset_affinity_world(self) -> None:
-        self.state["affinity"] = 0
-        self.state["world_state"] = default_world_state()
-        self._save()
+        defaults = default_gameplay_state()
+        self._terapkan_efek(
+            {
+                "affinity": defaults["affinity"],
+                "world_state": defaults["world_state"],
+            }
+        )
 
     def roleplay_context(self, user_name: str = "") -> str:
         return build_roleplay_context(
-            self.affinity,
-            self.world_state,
+            self.state,
             user_name=user_name,
             char_name=self.card.get("name", ""),
         )
@@ -337,8 +418,7 @@ class CharacterSession:
         async with self._lock:
             await self._delete_remote(self.state.get("chat_id"), self.state.get("remote_char_id"))
             self._reset_remote_ids()
-            self.state["affinity"] = 0
-            self.state["world_state"] = default_world_state()
+            self.state.update(default_gameplay_state())
             self._save()
 
     async def memory(self) -> str:

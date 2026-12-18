@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import inspect
+
 import discord
 
 EXAMPLES = {
@@ -17,6 +19,51 @@ def _perbarui_world_state(bot, **fields) -> None:
             setter(**fields)
         except Exception:
             pass
+
+
+async def _perbarui_field_sesi(bot, nama_method: str, value: str) -> bool:
+    session = getattr(bot, "session", None)
+    setter = getattr(session, nama_method, None)
+    if not callable(setter):
+        return False
+    result = setter(value)
+    if inspect.isawaitable(result):
+        await result
+    return True
+
+
+async def handle_customization_command(bot, message: discord.Message, cmd: str, arg: str) -> None:
+    char_name = bot.card["name"]
+    clean = " ".join((arg or "").split())[:100].strip()
+
+    if cmd == "!outfit":
+        if not clean:
+            session = getattr(bot, "session", None)
+            current = getattr(session, "outfit", "") or "default"
+            await message.reply(
+                f"*Outfit {char_name} saat ini: **{current}**.*\n"
+                "*Contoh: `!outfit seragam sekolah`*"
+            )
+            return
+        if not await _perbarui_field_sesi(bot, "set_outfit", clean):
+            await message.reply("*Gagal memperbarui outfit karakter.*")
+            return
+        await message.reply(f"*Outfit {char_name} diperbarui → **{clean}**.*")
+        return
+
+    if cmd == "!mode":
+        if not clean:
+            session = getattr(bot, "session", None)
+            current = getattr(session, "mode", "") or "normal"
+            await message.reply(
+                f"*Mode {char_name} saat ini: **{current}**.*\n"
+                "*Contoh: `!mode lembut dan perhatian`*"
+            )
+            return
+        if not await _perbarui_field_sesi(bot, "set_mode", clean):
+            await message.reply("*Gagal memperbarui mode karakter.*")
+            return
+        await message.reply(f"*Mode {char_name} diperbarui → **{clean}**.*")
 
 
 async def handle_roleplay_command(

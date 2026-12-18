@@ -11,6 +11,16 @@ from core.config import STYLE_PATH
 DIALOG_RE = re.compile(r'(?:\*\*)?[“"]([^"\n”]+)[”"](?:\*\*)?')
 _style_cache = FileCache()
 
+# Warna default embed per mood (bisa di-override lewat ui/style.txt: mood_<nama> = hex).
+MOOD_COLORS: dict[str, str] = {
+    "senang": "f1c40f",
+    "salting": "eb459e",
+    "kesal": "e74c3c",
+    "sedih": "5865f2",
+    "ngantuk": "9b59b6",
+    "serius": "1abc9c",
+}
+
 
 def load_style_config() -> dict[str, str]:
     cfg = {"mode": "blockquote", "embed_color": "2b2d31"}
@@ -27,12 +37,38 @@ def load_style_config() -> dict[str, str]:
     return cfg
 
 
-def get_embed_color() -> int:
-    cfg = load_style_config()
+def _parse_hex_color(value: Any, default: int) -> int:
+    if not value:
+        return default
     try:
-        return int(cfg.get("embed_color", "2b2d31").lstrip("#"), 16)
+        return int(str(value).strip().lstrip("#"), 16)
     except ValueError:
-        return 0x2B2D31
+        return default
+
+
+def get_embed_color(mood: str | None = None) -> int:
+    cfg = load_style_config()
+    base = _parse_hex_color(cfg.get("embed_color", "2b2d31"), 0x2B2D31)
+    if not mood:
+        return base
+    key = str(mood).strip().lower()
+    if key in {"", "netral"}:
+        return base
+    dynamic = cfg.get("dynamic_mood_color", "true").strip().lower()
+    if dynamic in {"0", "false", "no", "off"}:
+        return base
+    raw = cfg.get(f"mood_{key}") or MOOD_COLORS.get(key)
+    return _parse_hex_color(raw, base)
+
+
+def embed_color_for_session(session: Any) -> int:
+    """Ambil warna embed sesuai mood karakter (fallback ke warna style.txt)."""
+    mood: Any = getattr(session, "mood", None) if session is not None else None
+    if not isinstance(mood, str):
+        state = getattr(session, "state", None)
+        if isinstance(state, dict):
+            mood = state.get("mood")
+    return get_embed_color(mood if isinstance(mood, str) else None)
 
 
 def parse_rp_segments(raw_text: str) -> list[tuple[str, str]]:
@@ -115,7 +151,9 @@ def format_rp_lines(raw_text: str, mode: str) -> list[str]:
     return lines
 
 
-def build_formatted_payloads(raw_text: str) -> list[dict[str, Any]]:
+def build_formatted_payloads(
+    raw_text: str, *, embed_color: int | None = None
+) -> list[dict[str, Any]]:
     """Bangun payload reply/edit sesuai style.txt (content atau embed)."""
     cfg = load_style_config()
     mode = cfg.get("mode", "blockquote")
@@ -129,7 +167,7 @@ def build_formatted_payloads(raw_text: str) -> list[dict[str, Any]]:
     lines = format_rp_lines(raw_text, mode)
 
     if mode == "embed":
-        color_val = get_embed_color()
+        color_val = get_embed_color() if embed_color is None else embed_color
         for chunk in _chunk_lines(lines, 3900):
             payloads.append({"embed": discord.Embed(description=chunk, color=color_val)})
         return payloads
@@ -144,9 +182,15 @@ def build_formatted_payloads(raw_text: str) -> list[dict[str, Any]]:
     return payloads
 
 
-async def send_formatted_reply(message: discord.Message, raw_text: str, *, view=None):
+async def send_formatted_reply(
+    message: discord.Message,
+    raw_text: str,
+    *,
+    view=None,
+    embed_color: int | None = None,
+):
     """Kirim balasan terformat; ``view`` opsional ditempel di chunk terakhir."""
-    payloads = build_formatted_payloads(raw_text)
+    payloads = build_formatted_payloads(raw_text, embed_color=embed_color)
     sent = None
     for index, payload in enumerate(payloads):
         kwargs = {}
@@ -159,9 +203,11 @@ async def send_formatted_reply(message: discord.Message, raw_text: str, *, view=
     return sent
 
 
-async def edit_formatted_message(target: discord.Message, raw_text: str) -> bool:
+async def edit_formatted_message(
+    target: discord.Message, raw_text: str, *, embed_color: int | None = None
+) -> bool:
     """Edit satu pesan Discord dengan hasil format; False jika butuh >1 chunk."""
-    payloads = build_formatted_payloads(raw_text)
+    payloads = build_formatted_payloads(raw_text, embed_color=embed_color)
     if len(payloads) != 1:
         return False
     payload = payloads[0]

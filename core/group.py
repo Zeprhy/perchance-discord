@@ -48,6 +48,16 @@ class RPGroupCoordinator:
     def register(self, bot: Any) -> None:
         self._bots[bot.char_id] = bot
 
+    def other_name_for_user(self, user_id: int, source_bot: Any) -> str:
+        """Nama karakter lain berdasarkan ID user Discord (untuk pemicu cemburu)."""
+        char_id = self._user_to_char.get(int(user_id or 0))
+        if not char_id or char_id == getattr(source_bot, "char_id", None):
+            return ""
+        target = self._bots.get(char_id)
+        if target is None:
+            return ""
+        return str(target.card.get("name") or char_id).strip()
+
     def bind_user(self, bot: Any) -> None:
         if bot.user is not None:
             self._user_to_char[int(bot.user.id)] = bot.char_id

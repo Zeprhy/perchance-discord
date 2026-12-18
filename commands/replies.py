@@ -7,7 +7,11 @@ import discord
 import httpx
 
 from core.bridge_client import BridgeGenerationError
-from ui.formatter import edit_formatted_message, send_formatted_reply
+from ui.formatter import (
+    edit_formatted_message,
+    embed_color_for_session,
+    send_formatted_reply,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +74,10 @@ async def _edit_atau_kirim(
     fallback_teks: Optional[str] = None,
 ) -> None:
     target = await _target_balasan_terakhir(bot, message.channel)
+    embed_color = embed_color_for_session(getattr(bot, "session", None))
     if target is not None:
         try:
-            if await edit_formatted_message(target, teks):
+            if await edit_formatted_message(target, teks, embed_color=embed_color):
                 getattr(bot, "_last_reply_messages", {})[getattr(message.channel, "id", 0)] = target
                 return
             try:
@@ -81,7 +86,9 @@ async def _edit_atau_kirim(
                 pass
         except Exception:
             pass
-    sent = await send_formatted_reply(message, fallback_teks or teks)
+    sent = await send_formatted_reply(
+        message, fallback_teks or teks, embed_color=embed_color
+    )
     if sent is not None and hasattr(bot, "_last_reply_messages"):
         bot._last_reply_messages[getattr(message.channel, "id", 0)] = sent
 

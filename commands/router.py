@@ -5,7 +5,7 @@ import discord
 from commands.actions import handle_action_command
 from commands.images import handle_generate_image, handle_imagine
 from commands.replies import handle_continue, handle_edit, handle_regenerate
-from commands.roleplay import handle_roleplay_command
+from commands.roleplay import handle_customization_command, handle_roleplay_command
 from commands.session_commands import (
     handle_clear,
     handle_help,
@@ -31,6 +31,8 @@ ALL_COMMANDS = GLOBAL_COMMANDS | {
     "!ooc",
     "!timeskip",
     "!scene",
+    "!outfit",
+    "!mode",
     "!regenerate",
     "!continue",
     "!edit",
@@ -93,6 +95,8 @@ async def handle_feature_command(
         await handle_generate_image(bot, message, arg)
     elif cmd in {"!ooc", "!timeskip", "!scene"}:
         await handle_roleplay_command(bot, message, cmd, arg, user_name, user_persona)
+    elif cmd in {"!outfit", "!mode"}:
+        await handle_customization_command(bot, message, cmd, arg)
     elif cmd == "!regenerate":
         await handle_regenerate(bot, message, user_name, user_persona)
     elif cmd == "!continue":

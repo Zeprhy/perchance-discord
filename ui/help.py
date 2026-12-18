@@ -8,18 +8,18 @@ from ui.formatter import get_embed_color
 def build_help_embed() -> discord.Embed:
     embed = discord.Embed(
         title="Panduan Perintah Bot RP",
-        description="**`!help`** — Menampilkan daftar semua fitur dan kegunaannya.\n\u200b",
+        description="**`!help`** — Menampilkan panduan fitur dan cara pakainya.\n\u200b",
         color=get_embed_color(),
     )
 
     embed.add_field(
         name="🛠️ Tools",
         value=(
-            "**`!imagine`** — Gambar otomatis kejadian & suasana saat ini\n"
-            "**`!generate_image <prompt>`** — Generate gambar custom dari prompt\n"
-            "**`!sweep`** — Bersihkan chat Discord & ringkas memori semua karakter\n"
+            "**`!imagine`** — Buat ilustrasi kejadian & suasana RP saat ini\n"
+            "**`!generate_image <prompt>`** — Generate gambar dari prompt bebas\n"
+            "**`!sweep`** — Bersihkan chat Discord & ringkas memori (status tetap)\n"
             "**`!reset`** — Reset obrolan karakter terpilih tanpa hapus chat Discord\n"
-            "**`!clear`** — Hapus seluruh chat Discord & reset semua karakter\n\u200b"
+            "**`!clear`** — Hapus semua chat & reset seluruh status karakter\n\u200b"
         ),
         inline=False,
     )
@@ -28,11 +28,12 @@ def build_help_embed() -> discord.Embed:
         name="💬 Chat",
         value=(
             "**`!ooc <tanya>`** — Ngobrol di luar karakter (Out Of Character)\n"
-            "**`!scene <latar>`** — Ubah lokasi atau suasana cerita\n"
-            "**`!timeskip <waktu>`** — Lompat waktu cerita (misal *besok pagi*)\n"
+            "**`!scene <latar>`** — Ubah lokasi & suasana cerita\n"
+            "**`!timeskip <waktu>`** — Lompat waktu cerita (misal: besok pagi)\n"
             "**`!regenerate`** — Buat ulang balasan karakter terakhir\n"
             "**`!continue [arahan]`** — Lanjutkan balasan terakhir yang terpotong\n"
-            "**`!edit <teks>`** — Ganti teks balasan karakter terakhir\n\u200b"
+            "**`!edit <teks>`** — Ganti teks balasan karakter terakhir\n"
+            "Tombol di balasan RP: **Regenerate**, **Lanjut**, **Imagine**\n\u200b"
         ),
         inline=False,
     )
@@ -41,7 +42,9 @@ def build_help_embed() -> discord.Embed:
         name="🎭 Character",
         value=(
             "**`!persona [nama | deskripsi]`** — Lihat atau ubah persona user\n"
-            "**`!profile`** — Lihat profil karakter, trigger & status memori\n\u200b"
+            "**`!profile`** — Kartu profil: status, affinity, dunia & memori\n"
+            "**`!outfit [pakaian]`** — Lihat atau ganti outfit karakter\n"
+            "**`!mode [mode]`** — Lihat atau ganti mode peran karakter\n\u200b"
         ),
         inline=False,
     )
@@ -49,24 +52,28 @@ def build_help_embed() -> discord.Embed:
     embed.add_field(
         name="⚡ Action",
         value=(
-            "*Arahkan ke karakter + `[prompt: ...]` (opsional)*\n"
-            "*Contoh: `!hug @nama prompt: memeluk di area punggung`*\n"
-            "**Gift:** `!hug`, `!give <hadiah>`, `!pat`, `!massage`, `!kiss`\n"
-            "**Punishment:** `!spank`, `!squeeze`, `!kick`"
+            "*Arahkan ke karakter + opsional `prompt: ...`*\n"
+            "*Contoh: `!hug @nama prompt: memeluk dengan hangat`*\n"
+            "**Gift (affinity & mood naik):** `!hug`, `!give <hadiah>`, `!pat`, "
+            "`!massage`, `!kiss`\n"
+            "**Punishment (affinity & mood turun):** `!spank`, `!squeeze`, `!kick`\n\u200b"
         ),
         inline=False,
     )
 
     embed.add_field(
-        name="💞 Affinity & World State",
+        name="💞 Status & Dunia",
         value=(
-            "Gift menaikkan **Affinity**, Punishment menurunkannya "
-            "(*Dingin → Canggung → Kenalan → Akrab → Dekat*).\n"
-            "**`!scene <latar>`** memperbarui lokasi & suasana dunia.\n"
-            "**`!timeskip <waktu>`** memperbarui waktu dunia.\n"
-            "Tombol di balasan RP: **🔄 Regenerate**, **▶️ Lanjut**, **🖼️ Imagine**.\n"
-            "**`!profile`** menampilkan **Affinity** & **World State**.\n"
-            "**`!clear`** mereset affinity & world state; **`!sweep`** mempertahankannya.\u200b"
+            "**Affinity:** *Dingin → Canggung → Kenalan → Akrab → Dekat*; "
+            "memengaruhi sikap karakter.\n"
+            "**Mood:** berubah otomatis dari aksi Gift/Punishment dan saat energi rendah "
+            "(*Ngantuk*).\n"
+            "**Energi:** berkurang tiap interaksi; pulih lewat `!massage` dan `!give`.\n"
+            "**Trust & Cemburu:** naik/turun dari aksi; cemburu terpicu saat kamu menyebut "
+            "karakter lain.\n"
+            "**World State:** `!scene` (lokasi & suasana) dan `!timeskip` (waktu).\n"
+            "**`!clear`** mereset seluruh status; **`!sweep`** dan **`!reset`** "
+            "mempertahankannya."
         ),
         inline=False,
     )

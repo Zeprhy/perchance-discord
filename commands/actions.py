@@ -5,7 +5,7 @@ import re
 
 import discord
 
-from core.affinity import affinity_delta_for_action
+from core.rpg_state import affinity_delta_for_action
 
 # Format: "command": (butuh_item_hadiah, label_aksi, template_default)
 ACTION_DEFS: dict[str, tuple[bool, str, str]] = {
@@ -72,11 +72,19 @@ def _pisahkan_arg_dan_prompt(raw_arg: str) -> tuple[str, str]:
     return raw_arg.strip(), ""
 
 
-async def _sesuaikan_afinitas(bot, canonical_cmd: str) -> None:
+async def _terapkan_efek_aksi(bot, canonical_cmd: str) -> None:
+    session = getattr(bot, "session", None)
+    apply_action = getattr(session, "apply_action", None)
+    if callable(apply_action):
+        result = apply_action(canonical_cmd)
+        if inspect.isawaitable(result):
+            await result
+        return
+
+    # Kompatibilitas sesi sederhana yang hanya punya adjust_affinity.
     delta = affinity_delta_for_action(canonical_cmd)
     if not delta:
         return
-    session = getattr(bot, "session", None)
     adjust = getattr(session, "adjust_affinity", None)
     if not callable(adjust):
         return
@@ -141,6 +149,6 @@ async def handle_action_command(
         f"perasaan, dan dialog {char_name} yang natural sesuai kepribadiannya.]"
     )
 
-    await _sesuaikan_afinitas(bot, canonical)
+    await _terapkan_efek_aksi(bot, canonical)
     await bot.kirim_dan_balas(message, prompt_text, user_name, user_persona, format_rp=True)
     return True

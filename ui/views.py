@@ -9,7 +9,11 @@ from commands.images import kirim_imagine
 from core.config import DEFAULT_USER_NAME, DEFAULT_USER_PERSONA
 from core.errors import bridge_error_message
 from core.prompts import load_user_persona
-from ui.formatter import build_formatted_payloads, edit_formatted_message
+from ui.formatter import (
+    build_formatted_payloads,
+    edit_formatted_message,
+    embed_color_for_session,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -103,16 +107,17 @@ class RPResponseView(discord.ui.View):
 
     async def _update_reply(self, interaction: Any, text: str) -> None:
         target = self._target_message(interaction)
+        embed_color = embed_color_for_session(getattr(self.bot, "session", None))
         if target is not None:
             try:
-                if await edit_formatted_message(target, text):
+                if await edit_formatted_message(target, text, embed_color=embed_color):
                     return
             except Exception as exc:
                 logger.warning("[BUTTON] Gagal edit pesan balasan: %s", exc)
         channel = getattr(target, "channel", None) or getattr(interaction, "channel", None)
         if channel is None:
             return
-        for payload in build_formatted_payloads(text):
+        for payload in build_formatted_payloads(text, embed_color=embed_color):
             if "embed" in payload:
                 await channel.send(embed=payload["embed"])
             else:

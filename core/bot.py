@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import re
 import time
@@ -29,7 +30,7 @@ from core.prompts import (
 from core.routing import choose_responder, parse_command
 from core.session import CharacterSession
 from core.triggers import TriggerRegistry
-from ui.formatter import send_formatted_reply
+from ui.formatter import embed_color_for_session, send_formatted_reply
 from ui.views import RPResponseView
 
 logger = logging.getLogger(__name__)
@@ -323,7 +324,15 @@ class CharacterBot(discord.Client):
                     reply_view = None
                     if format_rp:
                         reply_view = RPResponseView(self)
-                        sent = await send_formatted_reply(message, balasan, view=reply_view)
+                        embed_color = embed_color_for_session(
+                            getattr(self, "session", None)
+                        )
+                        sent = await send_formatted_reply(
+                            message,
+                            balasan,
+                            view=reply_view,
+                            embed_color=embed_color,
+                        )
                         if sent is not None and hasattr(reply_view, "attach_message"):
                             reply_view.attach_message(sent)
                     else:
@@ -383,6 +392,53 @@ class CharacterBot(discord.Client):
                     logger.exception("[ERROR %s] %s", self.card["name"], exc)
                     await message.reply(f"*(Error saat memproses balasan: {type(exc).__name__})*")
                 return None
+
+    def _other_character_names(self, teks: str, message: Any = None) -> list[str]:
+        names: list[str] = []
+        registry = getattr(self, "trigger_registry", None)
+        finder = getattr(registry, "other_names_mentioned", None)
+        if callable(finder):
+            try:
+                for name in finder(teks, getattr(self, "trigger_names", []) or []):
+                    if name and str(name) not in names:
+                        names.append(str(name))
+            except Exception:
+                pass
+
+        group = getattr(self, "group", None)
+        resolver = getattr(group, "other_name_for_user", None)
+        if callable(resolver) and message is not None:
+            self_id = getattr(getattr(self, "user", None), "id", None)
+            for mentioned in getattr(message, "mentions", []) or []:
+                if not getattr(mentioned, "bot", False):
+                    continue
+                uid = getattr(mentioned, "id", None)
+                if uid is None or uid == self_id:
+                    continue
+                try:
+                    name = resolver(uid, self)
+                except Exception:
+                    name = ""
+                if name and name not in names:
+                    names.append(name)
+        return names
+
+    async def _catat_turn_rpg(self, other_names: list[str]) -> None:
+        """Perbarui energy/cemburu/mood otomatis untuk giliran RP user."""
+        session = getattr(self, "session", None)
+        apply_turn = getattr(session, "apply_turn", None)
+        if not callable(apply_turn):
+            return
+        try:
+            result = apply_turn(other_names=other_names)
+            if inspect.isawaitable(result):
+                await result
+        except Exception as exc:
+            logger.warning(
+                "[RPG %s] Gagal memperbarui status: %s",
+                getattr(self, "card", {}).get("name", getattr(self, "char_id", "?")),
+                exc,
+            )
 
     async def _set_active_reply_view(
         self, channel_id: int, message: Any, view: Any
@@ -484,6 +540,9 @@ class CharacterBot(discord.Client):
 
         if not is_targeted or not teks_user:
             return
+
+        other_names = self._other_character_names(teks_user, message)
+        await self._catat_turn_rpg(other_names)
 
         await self.kirim_dan_balas(
             message, teks_user, user_name, user_persona, format_rp=True

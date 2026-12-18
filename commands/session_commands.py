@@ -6,9 +6,17 @@ import logging
 import discord
 import httpx
 
-from core.affinity import format_affinity, format_world_state
+from core.rpg_state import (
+    affinity_milestone_hint,
+    format_affinity,
+    format_hud,
+    format_mood_energy,
+    format_outfit_mode,
+    format_trust_jealousy,
+    format_world_state,
+)
 from core.prompts import save_user_persona
-from ui.formatter import get_embed_color
+from ui.formatter import embed_color_for_session, get_embed_color
 from ui.help import build_help_embed
 
 logger = logging.getLogger(__name__)
@@ -132,25 +140,71 @@ async def handle_profile(bot, message: discord.Message, user_name: str) -> None:
     if len(desc) > 260:
         desc = desc[:257] + "..."
 
-    affinity_score = 0
-    world_state: dict = {}
-    if hasattr(bot.session, "affinity"):
-        affinity_score = bot.session.affinity
-    elif isinstance(getattr(bot.session, "state", None), dict):
-        affinity_score = bot.session.state.get("affinity", 0)
-    if hasattr(bot.session, "world_state"):
-        world_state = bot.session.world_state
-    elif isinstance(getattr(bot.session, "state", None), dict):
-        world_state = bot.session.state.get("world_state") or {}
+    state: dict = {}
+    snapshot = getattr(bot.session, "gameplay_state", None)
+    if callable(snapshot):
+        try:
+            state = dict(snapshot())
+        except Exception:
+            state = {}
+    if not state:
+        raw_state = getattr(bot.session, "state", None)
+        if isinstance(raw_state, dict):
+            state = dict(raw_state)
+        for key in (
+            "affinity",
+            "world_state",
+            "mood",
+            "energy",
+            "trust",
+            "jealousy",
+            "outfit",
+            "mode",
+        ):
+            if hasattr(bot.session, key):
+                try:
+                    state[key] = getattr(bot.session, key)
+                except Exception:
+                    pass
 
-    embed = discord.Embed(title=bot.card["name"], description=desc, color=get_embed_color())
+    embed = discord.Embed(
+        title=bot.card["name"],
+        description=desc,
+        color=embed_color_for_session(bot.session),
+    )
     embed.add_field(name="User Aktif", value=user_name, inline=True)
     embed.add_field(
         name="Lorebook", value=f"{len(bot.card.get('lorebook', []))} entri", inline=True
     )
     embed.add_field(name="Trigger", value=", ".join(bot.trigger_names) or "-", inline=False)
-    embed.add_field(name="Affinity", value=format_affinity(affinity_score), inline=True)
-    embed.add_field(name="World State", value=format_world_state(world_state), inline=False)
+    embed.add_field(name="HUD", value=format_hud(state), inline=False)
+    affinity_score = state.get("affinity")
+    embed.add_field(
+        name="Affinity",
+        value=(
+            f"{format_affinity(affinity_score)}\n"
+            f"**Milestone:** {affinity_milestone_hint(affinity_score)}"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="Mood & Energi",
+        value=format_mood_energy(state.get("mood"), state.get("energy")),
+        inline=True,
+    )
+    embed.add_field(
+        name="Trust & Cemburu",
+        value=format_trust_jealousy(state.get("trust"), state.get("jealousy")),
+        inline=True,
+    )
+    embed.add_field(
+        name="Outfit & Mode",
+        value=format_outfit_mode(state.get("outfit"), state.get("mode")),
+        inline=True,
+    )
+    embed.add_field(
+        name="World State", value=format_world_state(state.get("world_state")), inline=False
+    )
     embed.add_field(
         name="Memori AI",
         value=(memory_text[:400] + "..." if len(memory_text) > 400 else memory_text)
