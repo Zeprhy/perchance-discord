@@ -62,6 +62,12 @@ def load_user_persona(default_name: str = "User", default_desc: str = "") -> tup
     return name, description
 
 
+def save_user_persona(name: str, description: str) -> None:
+    BEHAVIOUR_DIR.mkdir(parents=True, exist_ok=True)
+    text = f"Name: {name.strip()}\nDescription: {description.strip()}\n"
+    USER_PERSONA_PATH.write_text(text, encoding="utf-8")
+
+
 def load_triggers_for_character(char_id: str, char_name: str) -> list[str]:
     if not TRIGGER_PATH.exists():
         return []

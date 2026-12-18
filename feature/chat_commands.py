@@ -1,26 +1,22 @@
 import asyncio
+import io
 import discord
 import httpx
+from design.help_design import build_help_embed
+from design.rp_formatter import parse_rp_segments
+from prompt_loader import save_user_persona
 
-
-HELP_TEXT = (
-    "**Daftar Perintah Bot:**\n"
-    "• **`!clear`** — Menghapus seluruh chat di Discord + mereset chat & memori AI sampai bersih.\n"
-    "• **`!sweep`** — Menghapus seluruh chat di Discord & membuka sesi chat baru, tapi **memori AI tetap disimpan**.\n"
-    "• **`!reset`** — Mereset obrolan AI di bridge tanpa menghapus chat di Discord.\n"
-    "• **`!help`** — Menampilkan daftar fitur dan kegunaannya."
-)
+GLOBAL_COMMANDS = {"!help", "!clear", "!sweep", "!persona"}
+ALL_COMMANDS = GLOBAL_COMMANDS | {"!reset", "!profile", "!imagine", "!ooc", "!timeskip", "!scene"}
 
 
 async def _bersihkan_discord_channel(bot: discord.Client, channel: discord.abc.Messageable) -> tuple[int, bool]:
-    """Menghapus pesan di channel Discord. Return: (jumlah_terhapus, penuh_atau_parsial)."""
     if not isinstance(channel, discord.DMChannel) and hasattr(channel, "purge") and getattr(channel, "guild", None):
         perms = channel.permissions_for(channel.guild.me)
         if perms.manage_messages and perms.read_message_history:
             deleted = await channel.purge(limit=200)
             return len(deleted), True
 
-    # Fallback jika di DM atau bot tidak punya izin Manage Messages (hanya bisa hapus pesan bot sendiri)
     count = 0
     async for msg in channel.history(limit=100):
         if msg.author == bot.user:
@@ -33,25 +29,128 @@ async def _bersihkan_discord_channel(bot: discord.Client, channel: discord.abc.M
     return count, False
 
 
+async def _reset_chat_only(bot, user_name: str, keep_memory: bool) -> str:
+    """Helper DRY untuk !reset dan !sweep."""
+    saved_memory = ""
+    async with bot._session_lock:
+        old_chat_id = bot.state.get("chat_id")
+        remote_char_id = bot.state.get("remote_char_id")
+
+        if old_chat_id:
+            if keep_memory:
+                saved_memory = await bot.bridge.ambil_dan_ringkas_memori(old_chat_id)
+            try:
+                await bot.bridge.hapus_chat(old_chat_id)
+            except httpx.HTTPError:
+                pass
+
+        if remote_char_id:
+            try:
+                new_chat_id = await bot.bridge.buat_chat(
+                    remote_char_id,
+                    f"Discord-{bot.char_data['name']}",
+                    user_name,
+                )
+                bot.state["chat_id"] = new_chat_id
+                if keep_memory and saved_memory:
+                    await bot.bridge.simpan_memori(new_chat_id, saved_memory)
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 404:
+                    bot.state.pop("remote_char_id", None)
+                    bot.state.pop("chat_id", None)
+                    bot.state["synced_lore_sigs"] = []
+                else:
+                    raise
+        else:
+            bot.state.pop("chat_id", None)
+
+        bot.simpan_state()
+    return saved_memory
+
+
+async def _buat_prompt_dari_suasana(bot, message: discord.Message, chat_id: str | None) -> str:
+    """Merangkum kejadian/suasana terakhir di RP menjadi prompt gambar."""
+    potongan: list[str] = []
+
+    if chat_id:
+        msgs = await bot.bridge.ambil_pesan_terakhir(chat_id, limit=5)
+        for m in msgs:
+            teks = (m.get("content") or m.get("text") or "").strip()
+            if not teks:
+                continue
+            aksi = [isi for tipe, isi in parse_rp_segments(teks) if tipe == "action"]
+            potongan.append(" ".join(aksi) if aksi else teks)
+
+    if not potongan:
+        async for m in message.channel.history(limit=6):
+            if m.id == message.id or m.content.strip().startswith("!"):
+                continue
+            teks = m.content.strip()
+            if teks:
+                aksi = [isi for tipe, isi in parse_rp_segments(teks) if tipe == "action"]
+                potongan.append(" ".join(aksi) if aksi else teks)
+        potongan.reverse()
+
+    suasana = " ".join(potongan[-3:]).strip()
+    if len(suasana) > 320:
+        suasana = suasana[-320:]
+
+    tampilan_char = (bot.char_data.get("description") or "").strip()[:180]
+    char_name = bot.char_data["name"]
+
+    if suasana:
+        return f"Anime scene illustration of {char_name}: {suasana}. Character appearance: {tampilan_char}"
+    return f"Anime scene illustration of {char_name}. Appearance: {tampilan_char}"
+
+
 async def handle_feature_command(
     bot,
     message: discord.Message,
     cmd: str,
+    arg: str,
     user_name: str,
+    user_persona: str,
     is_targeted: bool,
     is_primary: bool,
 ) -> bool:
-    """Mengembalikan True jika pesan adalah perintah fitur dan sudah ditangani."""
-    if cmd not in ("!help", "!clear", "!sweep"):
+    if cmd not in ALL_COMMANDS:
         return False
 
-    # Jika tidak mention/panggil bot tertentu, hanya bot utama yang membalas !help / purge channel
-    should_touch_discord = is_targeted or is_primary
+    if cmd not in GLOBAL_COMMANDS and not (is_targeted or is_primary):
+        return True
+
+    should_reply_ui = is_targeted or is_primary
 
     if cmd == "!help":
-        if should_touch_discord:
-            embed = discord.Embed(description=HELP_TEXT, color=0x2B2D31)
-            await message.reply(embed=embed)
+        if should_reply_ui:
+            await message.reply(embed=build_help_embed())
+        return True
+
+    if cmd == "!persona":
+        if should_reply_ui:
+            if not arg:
+                desc_txt = user_persona or "*(belum diisi)*"
+                embed = discord.Embed(
+                    title="User Persona Aktif",
+                    description=f"**Nama:** {user_name}\n**Deskripsi:** {desc_txt}",
+                    color=0x2B2D31,
+                )
+                embed.set_footer(text="Ubah cepat: !persona Nama | Deskripsi baru")
+                await message.reply(embed=embed)
+            else:
+                if "|" in arg:
+                    new_name, new_desc = [p.strip() for p in arg.split("|", 1)]
+                    final_name = new_name or user_name
+                    final_desc = new_desc or user_persona
+                else:
+                    final_name = arg
+                    final_desc = user_persona
+                save_user_persona(final_name, final_desc)
+                await message.reply(
+                    f"*UserPersona diperbarui → Nama: **{final_name}**"
+                    + (f" | Deskripsi: {final_desc}" if final_desc else "")
+                    + ".*"
+                )
         return True
 
     if cmd == "!clear":
@@ -67,7 +166,7 @@ async def handle_feature_command(
             bot.state["synced_lore_sigs"] = []
             bot.simpan_state()
 
-        if should_touch_discord:
+        if should_reply_ui:
             deleted_count, full_purge = await _bersihkan_discord_channel(bot, message.channel)
             note = (
                 f"*Chat Discord ({deleted_count} pesan) dan seluruh memori AI telah dibersihkan.*"
@@ -78,33 +177,8 @@ async def handle_feature_command(
         return True
 
     if cmd == "!sweep":
-        saved_memory = ""
-        async with bot._session_lock:
-            old_chat_id = bot.state.get("chat_id")
-            remote_char_id = bot.state.get("remote_char_id")
-
-            if old_chat_id:
-                saved_memory = await bot.bridge.ambil_dan_ringkas_memori(old_chat_id)
-                try:
-                    await bot.bridge.hapus_chat(old_chat_id)
-                except httpx.HTTPError:
-                    pass
-
-            if remote_char_id:
-                new_chat_id = await bot.bridge.buat_chat(
-                    remote_char_id,
-                    f"Discord-{bot.char_data['name']}",
-                    user_name,
-                )
-                bot.state["chat_id"] = new_chat_id
-                if saved_memory:
-                    await bot.bridge.simpan_memori(new_chat_id, saved_memory)
-            else:
-                bot.state.pop("chat_id", None)
-
-            bot.simpan_state()
-
-        if should_touch_discord:
+        saved_memory = await _reset_chat_only(bot, user_name, keep_memory=True)
+        if should_reply_ui:
             deleted_count, full_purge = await _bersihkan_discord_channel(bot, message.channel)
             mem_status = "memori AI tetap tersimpan" if saved_memory else "sesi chat direset (belum ada memori)"
             note = (
@@ -115,4 +189,69 @@ async def handle_feature_command(
             await message.channel.send(note, delete_after=6)
         return True
 
-    return False
+    if cmd == "!reset":
+        await _reset_chat_only(bot, user_name, keep_memory=False)
+        await message.reply(f"*Ingatan obrolan {bot.char_data['name']} telah di-reset.*")
+        return True
+
+    if cmd == "!profile":
+        chat_id = bot.state.get("chat_id")
+        memory_text = await bot.bridge.ambil_memori(chat_id) if chat_id else ""
+        desc = (bot.char_data.get("description") or "-").strip()
+        if len(desc) > 260:
+            desc = desc[:257] + "..."
+
+        embed = discord.Embed(title=bot.char_data["name"], description=desc, color=0x2B2D31)
+        embed.add_field(name="User Aktif", value=user_name, inline=True)
+        embed.add_field(name="Lorebook", value=f"{len(bot.char_data.get('lorebook', []))} entri", inline=True)
+        embed.add_field(name="Trigger", value=", ".join(bot.trigger_names) or "-", inline=False)
+        embed.add_field(
+            name="Memori AI",
+            value=(memory_text[:400] + "..." if len(memory_text) > 400 else memory_text) or "*(belum ada memori)*",
+            inline=False,
+        )
+        file = discord.File(bot.png_path, filename="char.png")
+        embed.set_thumbnail(url="attachment://char.png")
+        await message.reply(embed=embed, file=file)
+        return True
+
+    if cmd == "!imagine":
+        async with message.channel.typing():
+            try:
+                chat_id = bot.state.get("chat_id")
+                prompt_final = arg if arg else await _buat_prompt_dari_suasana(bot, message, chat_id)
+                img_bytes, img_url = await bot.bridge.generate_image(chat_id, prompt_final)
+                caption = f"*{arg}*" if arg else "*Ilustrasi suasana saat ini:*"
+                if img_bytes:
+                    file = discord.File(io.BytesIO(img_bytes), filename="imagine.png")
+                    await message.reply(content=caption, file=file)
+                elif img_url:
+                    await message.reply(f"{caption}\n{img_url}")
+                else:
+                    await message.reply("*(Gambar tidak tersedia dari server bridge.)*")
+            except httpx.HTTPStatusError as e:
+                await message.reply(f"*(Gagal generate gambar: HTTP {e.response.status_code}.)*")
+            except Exception as e:
+                await message.reply(f"*(Gagal generate gambar: {type(e).__name__}.)*")
+        return True
+
+    if not arg:
+        contoh = {
+            "!ooc": "!ooc siapa nama asli karakter ini?",
+            "!timeskip": "!timeskip 2 jam kemudian, malam hari",
+            "!scene": "!scene pindah ke atap sekolah saat senja",
+        }[cmd]
+        await message.reply(f"*Contoh penggunaan: `{contoh}`*")
+        return True
+
+    if cmd == "!ooc":
+        prompt_text = f"[OOC QUESTION: {arg}. Jawab langsung dan singkat secara Out Of Character dalam Bahasa Indonesia tanpa format roleplay.]"
+        await bot.kirim_dan_balas(message, prompt_text, user_name, user_persona, format_rp=False)
+    elif cmd == "!timeskip":
+        prompt_text = f"[TIME SKIP: Waktu berlalu ({arg}). Lanjutkan roleplay dengan reaksi natural {bot.char_data['name']} pada waktu yang baru.]"
+        await bot.kirim_dan_balas(message, prompt_text, user_name, user_persona, format_rp=True)
+    elif cmd == "!scene":
+        prompt_text = f"[SCENE CHANGE: Latar/situasi berubah menjadi ({arg}). Lanjutkan roleplay sesuai suasana baru ini.]"
+        await bot.kirim_dan_balas(message, prompt_text, user_name, user_persona, format_rp=True)
+
+    return True

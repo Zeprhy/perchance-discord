@@ -196,12 +196,7 @@ class PerchanceBridgeClient:
         if res.status_code != 404:
             res.raise_for_status()
 
-    async def ambil_dan_ringkas_memori(self, chat_id: str) -> str:
-        try:
-            await self.client.post(f"/v1/chats/{chat_id}/memory/summarize", json={})
-        except httpx.HTTPError:
-            pass
-
+    async def ambil_memori(self, chat_id: str) -> str:
         try:
             res = await self.client.get(f"/v1/chats/{chat_id}")
             if res.status_code == 200:
@@ -212,6 +207,13 @@ class PerchanceBridgeClient:
             pass
         return ""
 
+    async def ambil_dan_ringkas_memori(self, chat_id: str) -> str:
+        try:
+            await self.client.post(f"/v1/chats/{chat_id}/memory/summarize", json={})
+        except httpx.HTTPError:
+            pass
+        return await self.ambil_memori(chat_id)
+
     async def simpan_memori(self, chat_id: str, memory_text: str) -> None:
         if not memory_text:
             return
@@ -219,6 +221,28 @@ class PerchanceBridgeClient:
         if res.status_code in (400, 422):
             res = await self.client.put(f"/v1/chats/{chat_id}/memory", json={"text": memory_text})
         res.raise_for_status()
+
+    async def generate_image(self, chat_id: str | None, prompt: str) -> tuple[bytes | None, str | None]:
+        payload = {"prompt": prompt, "shape": "square", "resolution": "768x768"}
+        path = f"/v1/chats/{chat_id}/images" if chat_id else "/v1/images"
+        res = await self.client.post(path, json=payload)
+        if res.status_code == 404 and chat_id:
+            res = await self.client.post("/v1/images", json=payload)
+        res.raise_for_status()
+        data = res.json()
+
+        img_obj = data.get("image") if isinstance(data.get("image"), dict) else data
+        data_url = img_obj.get("data_url") or data.get("data_url")
+        if isinstance(data_url, str) and data_url.startswith("data:") and "," in data_url:
+            return base64.b64decode(data_url.split(",", 1)[1]), None
+
+        img_id = img_obj.get("id") or data.get("image_id")
+        if img_id:
+            dl = await self.client.get(f"/v1/images/{img_id}/download")
+            if dl.status_code == 200:
+                return dl.content, None
+
+        return None, img_obj.get("url") or data.get("url")
 
     async def tutup(self) -> None:
         await self.client.aclose()
@@ -332,6 +356,57 @@ class CharacterBot(discord.Client):
             self.state["synced_lore_sigs"] = []
             self.simpan_state()
 
+    async def kirim_dan_balas(
+        self,
+        message: discord.Message,
+        prompt_text: str,
+        user_name: str,
+        user_persona: str,
+        format_rp: bool = True,
+    ) -> None:
+        """Helper DRY untuk mengirim pesan ke bridge, auto-retry 404, dan membalas ke Discord."""
+        async with message.channel.typing():
+            try:
+                chat_id = await self.pastikan_sesi_bridge(user_name, user_persona)
+                try:
+                    balasan = await self.bridge.kirim_pesan_dan_generate(
+                        chat_id=chat_id,
+                        char_name=self.char_data["name"],
+                        user_name=user_name,
+                        teks_user=prompt_text,
+                    )
+                except httpx.HTTPStatusError as e:
+                    if e.response.status_code == 404:
+                        await self._reset_state_remote()
+                        chat_id = await self.pastikan_sesi_bridge(user_name, user_persona)
+                        balasan = await self.bridge.kirim_pesan_dan_generate(
+                            chat_id=chat_id,
+                            char_name=self.char_data["name"],
+                            user_name=user_name,
+                            teks_user=prompt_text,
+                        )
+                    else:
+                        raise
+
+                if not balasan:
+                    balasan = "*(Tidak ada balasan teks yang diterima dari server bridge.)*"
+
+                if format_rp:
+                    await send_formatted_reply(message, balasan)
+                else:
+                    for i in range(0, len(balasan), 1950):
+                        await message.reply(balasan[i:i + 1950])
+            except httpx.HTTPStatusError as e:
+                body = e.response.text[:300]
+                print(f"[HTTP ERROR {self.char_data['name']}]: {e.response.status_code} -> {body}")
+                await message.reply(f"*(Bridge mengembalikan status {e.response.status_code}.)*")
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                print(f"[CONN ERROR {self.char_data['name']}]: {repr(e)}")
+                await message.reply("*(Gagal terhubung ke server perchance-chat-api di port 8000. Pastikan servernya aktif.)*")
+            except Exception as e:
+                print(f"[ERROR {self.char_data['name']}]: {type(e).__name__}: {e}")
+                await message.reply(f"*(Error saat memproses balasan: {type(e).__name__})*")
+
     async def on_ready(self) -> None:
         self._refresh_triggers(force=True)
         user_name, _ = load_user_persona(DEFAULT_USER_NAME, DEFAULT_USER_PERSONA)
@@ -351,6 +426,17 @@ class CharacterBot(discord.Client):
             except Exception as e:
                 print(f"[INFO] Lewati update avatar {self.char_data['name']}: {e}")
 
+    async def ambil_pesan_terakhir(self, chat_id: str, limit: int = 6) -> list[dict]:
+        try:
+            res = await self.client.get(f"/v1/chats/{chat_id}/messages")
+            if res.status_code == 200:
+                data = res.json()
+                msgs = data if isinstance(data, list) else data.get("messages", [])
+                return msgs[-limit:] if isinstance(msgs, list) else []
+        except httpx.HTTPError:
+            pass
+        return []
+        
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or self.user is None:
             return
@@ -366,87 +452,30 @@ class CharacterBot(discord.Client):
                 is_reply = True
 
         teks_user = re.sub(rf"<@!?{self.user.id}>", "", message.content).strip()
-        cmd = teks_user.lower()
         is_targeted = is_mentioned or is_reply or is_dm or is_name_triggered
+        user_name, user_persona = load_user_persona(DEFAULT_USER_NAME, DEFAULT_USER_PERSONA)
 
-        if cmd in ("!help", "!clear", "!sweep"):
+        if teks_user.startswith("!"):
+            cmd_name, _, cmd_arg = teks_user.partition(" ")
+            cmd = cmd_name.lower()
             if is_targeted or (not message.mentions and message.reference is None):
-                user_name, _ = load_user_persona(DEFAULT_USER_NAME, DEFAULT_USER_PERSONA)
-                await handle_feature_command(
+                handled = await handle_feature_command(
                     bot=self,
                     message=message,
                     cmd=cmd,
+                    arg=cmd_arg.strip(),
                     user_name=user_name,
+                    user_persona=user_persona,
                     is_targeted=is_targeted,
                     is_primary=self.is_primary,
                 )
+                if handled:
+                    return
+
+        if not is_targeted or not teks_user:
             return
 
-        if not is_targeted:
-            return
-
-        user_name, user_persona = load_user_persona(DEFAULT_USER_NAME, DEFAULT_USER_PERSONA)
-
-        if cmd == "!reset":
-            async with self._session_lock:
-                if self.state.get("remote_char_id"):
-                    try:
-                        chat_baru = await self.bridge.buat_chat(
-                            self.state["remote_char_id"],
-                            f"Discord-{self.char_data['name']}",
-                            user_name,
-                        )
-                        self.state["chat_id"] = chat_baru
-                    except httpx.HTTPStatusError as e:
-                        if e.response.status_code == 404:
-                            self.state.pop("remote_char_id", None)
-                            self.state.pop("chat_id", None)
-                            self.state["synced_lore_sigs"] = []
-                        else:
-                            raise
-                    self.simpan_state()
-            await message.reply(f"*Ingatan obrolan {self.char_data['name']} telah di-reset.*")
-            return
-
-        if not teks_user:
-            return
-
-        async with message.channel.typing():
-            try:
-                chat_id = await self.pastikan_sesi_bridge(user_name, user_persona)
-                try:
-                    balasan = await self.bridge.kirim_pesan_dan_generate(
-                        chat_id=chat_id,
-                        char_name=self.char_data["name"],
-                        user_name=user_name,
-                        teks_user=teks_user,
-                    )
-                except httpx.HTTPStatusError as e:
-                    if e.response.status_code == 404:
-                        await self._reset_state_remote()
-                        chat_id = await self.pastikan_sesi_bridge(user_name, user_persona)
-                        balasan = await self.bridge.kirim_pesan_dan_generate(
-                            chat_id=chat_id,
-                            char_name=self.char_data["name"],
-                            user_name=user_name,
-                            teks_user=teks_user,
-                        )
-                    else:
-                        raise
-
-                if not balasan:
-                    balasan = "*(Tidak ada balasan teks yang diterima dari server bridge.)*"
-                await send_formatted_reply(message, balasan)
-            except httpx.HTTPStatusError as e:
-                body = e.response.text[:300]
-                print(f"[HTTP ERROR {self.char_data['name']}]: {e.response.status_code} -> {body}")
-                await message.reply(f"*(Bridge mengembalikan status {e.response.status_code}.)*")
-            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-                print(f"[CONN ERROR {self.char_data['name']}]: {repr(e)}")
-                await message.reply("*(Gagal terhubung ke server perchance-chat-api di port 8000. Pastikan servernya aktif.)*")
-            except Exception as e:
-                print(f"[ERROR {self.char_data['name']}]: {type(e).__name__}: {e}")
-                await message.reply(f"*(Error saat memproses balasan: {type(e).__name__})*")
+        await self.kirim_dan_balas(message, teks_user, user_name, user_persona, format_rp=True)
 
 
 async def main() -> None:
