@@ -1,0 +1,10 @@
+# Pilihan mode tampilan:
+# - blockquote : Action pakai kotak kutip "> *aksi*", Dialog "**dialog**" (Rapi di Desktop & HP)
+# - embed      : Dibungkus kartu dark-theme Discord Embed + dialog bold (Rapi di Desktop & HP)
+# - ansi       : Kotak terminal gelap dengan teks abu-abu (action) & putih tebal (dialog) [Khusus Desktop]
+# - plain      : Action "*aksi*", Dialog "**dialog**" tanpa blockquote
+
+mode = blockquote
+
+# Warna garis kiri jika mode = embed (format hex, contoh: 2b2d31 atau 5865f2)
+embed_color = 2b2d31
