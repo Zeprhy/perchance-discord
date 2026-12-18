@@ -1,12 +1,27 @@
+import os
 import queue
+import shutil
 import subprocess
+import sys
 import threading
 import tkinter as tk
 from pathlib import Path
 
-PY_EXE = r"C:\SoftwareTambahanGw\Phyton\python.exe"
 BASE_DIR = Path(__file__).resolve().parent
 BRIDGE_DIR = BASE_DIR / "bridge"
+
+
+def resolve_python_exe() -> str:
+    env_py = os.environ.get("BOT_PYTHON_EXE")
+    if env_py and Path(env_py).exists():
+        return env_py
+    default_py = r"C:\SoftwareTambahanGw\Phyton\python.exe"
+    if Path(default_py).exists():
+        return default_py
+    return shutil.which("python") or sys.executable
+
+
+PY_EXE = resolve_python_exe()
 
 STATE_COLORS = {
     "disconnect": "#dc2626",  # merah
@@ -41,6 +56,8 @@ CMD_CONFIGS = [
     },
 ]
 
+MAX_LOG_LINES = 1500
+
 
 class BotMonitorGUI:
     def __init__(self, root: tk.Tk):
@@ -58,8 +75,9 @@ class BotMonitorGUI:
         self.status_labels: list[tk.Label] = []
         self.states: list[str] = []
         self._closing = False
+        self._flush_job: str | None = None
+        self._status_job: str | None = None
 
-        # Blok status di paling atas sebelum tombol
         status_frame = tk.Frame(root)
         status_frame.pack(pady=(10, 4))
 
@@ -80,6 +98,8 @@ class BotMonitorGUI:
         tk.Label(root, text="Kontrol Proses (Hidden CMD)", font=("Segoe UI", 9, "bold")).pack(pady=(6, 4))
 
         creation_flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        child_env = os.environ.copy()
+        child_env["PYTHONUNBUFFERED"] = "1"
 
         for idx, cfg in enumerate(CMD_CONFIGS):
             q: queue.Queue[str] = queue.Queue()
@@ -88,6 +108,7 @@ class BotMonitorGUI:
             proc = subprocess.Popen(
                 cfg["cmd"],
                 cwd=str(cfg.get("cwd", BASE_DIR)),
+                env=child_env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -98,8 +119,7 @@ class BotMonitorGUI:
             )
             self.procs.append(proc)
 
-            t = threading.Thread(target=self._reader_thread, args=(proc, q), daemon=True)
-            t.start()
+            threading.Thread(target=self._reader_thread, args=(proc, q), daemon=True).start()
 
             tk.Button(
                 root,
@@ -108,8 +128,8 @@ class BotMonitorGUI:
                 command=lambda i=idx, title=cfg["label"]: self.open_cmd_view(i, title),
             ).pack(pady=3)
 
-        self.root.after(100, self.flush_queues)
-        self.root.after(200, self.update_statuses)
+        self._flush_job = self.root.after(100, self.flush_queues)
+        self._status_job = self.root.after(200, self.update_statuses)
 
         tk.Button(
             root,
@@ -137,6 +157,8 @@ class BotMonitorGUI:
                 pass
 
     def _set_state(self, idx: int, state: str):
+        if self._closing:
+            return
         self.states[idx] = state
         key = CMD_CONFIGS[idx]["status_key"]
         self.status_vars[idx].set(f"{key} : {state}")
@@ -176,7 +198,7 @@ class BotMonitorGUI:
             elif self.states[idx] == "disconnect":
                 self._set_state(idx, "processed")
 
-        self.root.after(250, self.update_statuses)
+        self._status_job = self.root.after(250, self.update_statuses)
 
     def flush_queues(self):
         if self._closing:
@@ -195,14 +217,29 @@ class BotMonitorGUI:
             txt = self.log_texts.get(idx)
             if lines_to_insert and txt is not None and txt.winfo_exists():
                 txt.insert(tk.END, "".join(lines_to_insert))
+                line_count = int(txt.index("end-1c").split(".")[0])
+                if line_count > MAX_LOG_LINES:
+                    excess = line_count - MAX_LOG_LINES
+                    txt.delete("1.0", f"{excess + 1}.0")
                 txt.see(tk.END)
 
-        self.root.after(100, self.flush_queues)
+        self._flush_job = self.root.after(100, self.flush_queues)
 
     def terminate_all(self):
         self._closing = True
+        for job in (self._flush_job, self._status_job):
+            if job is not None:
+                try:
+                    self.root.after_cancel(job)
+                except Exception:
+                    pass
+
         for idx in range(len(self.procs)):
-            self._set_state(idx, "disconnect")
+            self.states[idx] = "disconnect"
+            key = CMD_CONFIGS[idx]["status_key"]
+            self.status_vars[idx].set(f"{key} : disconnect")
+            self.status_labels[idx].config(fg=STATE_COLORS["disconnect"])
+
         for proc in self.procs:
             if proc.poll() is None:
                 try:
@@ -218,6 +255,7 @@ class BotMonitorGUI:
                         proc.kill()
                     except Exception:
                         pass
+
         self.root.destroy()
 
 
