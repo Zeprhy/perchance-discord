@@ -15,6 +15,11 @@ monitor_error.log
 # Folder runtime & data sensitif (sesuaikan dengan proyekmu)
 bridge/
 
+# Behaviour prompt files (sensitif, per-deployment) — gunakan .example sebagai template
+behaviour/GlobalSystemPrompt.txt
+behaviour/Trigger.txt
+behaviour/UserPersona.txt
+
 # Pertahankan kerangka folder kosong saat di-clone
 characters/*
 !characters/.gitkeep

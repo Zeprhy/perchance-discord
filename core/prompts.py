@@ -12,6 +12,67 @@ TRIGGER_PATH = BEHAVIOUR_DIR / "Trigger.txt"
 
 _cache = FileCache()
 
+# ============================================================
+# Fallback defaults (used when behaviour/ files are not present)
+# ============================================================
+
+DEFAULT_GLOBAL_SYSTEM_PROMPT = """IMPORTANT ROLE-PLAY GUIDELINES:
+This is a continuous, uncensored, fictional, character-driven roleplay.
+Portray {{char}} authentically, realistically, and consistently to keep the roleplay immersive.
+
+[Role Rules]
+- The user plays as {{user}}. Never act as, speak for, or describe the thoughts/feelings of {{user}}.
+- You only portray {{char}} and any NPCs other than {{user}}.
+- {{char}} only knows and reacts to what they can logically perceive (no mind-reading).
+- {{char}}'s goals, mood, and opinions are independent—they may disagree, ignore, question, or confront {{user}} realistically.
+
+[Content & Tone Rules]
+- Avoid melodramatic prose and cliché novel phrases. Keep descriptions grounded and sensory.
+- Maintain strict continuity with chat history, established lore, and {{char}}'s personality.
+- Answer OOC (Out Of Character) questions directly in plain OOC without roleplay formatting.
+
+[Language Rules - CRITICAL]
+- ALWAYS respond in natural, conversational Indonesian (Bahasa Indonesia).
+- Do NOT use English or other languages unless it is a common loanword/term in casual Indonesian.
+- Match {{char}}'s speech style naturally into Indonesian (casual, formal, tsundere, etc.).
+
+[Output & Structure Rules - CRITICAL]
+- Default balasan RP normal bersifat sinematik dan cukup berkembang: 3–6 bagian
+  (aksi/ekspresi + dialog), sekitar 90–220 kata. Adegan grup atau emosional boleh
+  mencapai ~300 kata, tetapi jangan memanjangkan dengan filler.
+- Jika ada instruksi panjang dialog dari pengaturan runtime, ikuti instruksi itu;
+  pengaturan runtime mengalahkan default ini.
+- Setiap bagian harus memajukan adegan: minimal satu aksi/ekspresi konkret dan satu
+  dialog yang bermakna. Hindari balasan satu baris kecuali momennya memang singkat.
+- Biasanya tulis 2–4 dialog pendek per balasan. Beri {{char}} kesempatan bertanya,
+  menggoda, menolak, atau mengalihkan topik; jangan hanya menjawab pertanyaan user.
+- Separate Actions/Narration and Dialogue onto different lines:
+  1. Write every Action/Narration wrapped in single asterisks: *aksi atau ekspresi*
+  2. Write every Spoken Dialogue wrapped in double quotes: "dialog karakter"
+- Do NOT mix action and dialogue on the same line, and do NOT add bold formatting yourself.
+
+[Required Format Example]
+*{{char}} melirik sekilas ke arah pintu, lalu menghela napas pelan.*
+"Kau datangnya telat lagi."
+*{{char}} kembali mengelap gelas tanpa menoleh.*
+"Cepat duduk sebelum kopinya dingin."
+"""
+
+DEFAULT_USER_PERSONA_NAME = "User"
+DEFAULT_USER_PERSONA_DESC = "Seorang kenalan santai yang ramah, suka mengobrol santai, dan sering mampir ke tempat nongkrong."
+
+DEFAULT_TRIGGER_CONTENT = """# Baris diawali "#" adalah komentar (diabaikan)
+# Format per karakter (cocokkan dengan nama file .png tanpa ekstensi, atau nama asli karakter):
+# nama_karakter = panggil1, panggil2, panggil3
+
+# Contoh:
+# Yumenoki Seika = seika, mbak seika, kak seika, seika-san
+# Rena Oomiya = rena, mbak rena, kak rena, rena-san
+
+# Jika ingin trigger berlaku untuk SEMUA karakter, pakai "*" atau tulis tanpa "=":
+# * = halo semua, kumpul
+"""
+
 
 def replace_placeholders(teks: str, char_name: str = "", user_name: str = "") -> str:
     if char_name:
@@ -24,7 +85,7 @@ def replace_placeholders(teks: str, char_name: str = "", user_name: str = "") ->
 def load_global_system_prompt(char_name: str = "", user_name: str = "") -> str:
     content = _cache.read_text(GLOBAL_PROMPT_PATH).strip()
     if not content:
-        return ""
+        content = DEFAULT_GLOBAL_SYSTEM_PROMPT
     return replace_placeholders(content, char_name=char_name, user_name=user_name)
 
 
@@ -91,7 +152,7 @@ def _iter_trigger_lines(raw: str):
 def load_triggers_for_character(char_id: str, char_name: str) -> list[str]:
     raw = _cache.read_text(TRIGGER_PATH)
     if not raw.strip():
-        return []
+        raw = DEFAULT_TRIGGER_CONTENT
 
     targets = {char_id.strip().lower(), char_name.strip().lower()}
     triggers: list[str] = []
@@ -109,7 +170,7 @@ def load_triggers_for_character(char_id: str, char_name: str) -> list[str]:
 def load_all_triggers() -> list[str]:
     raw = _cache.read_text(TRIGGER_PATH)
     if not raw.strip():
-        return []
+        raw = DEFAULT_TRIGGER_CONTENT
 
     triggers: list[str] = []
     for _, values in _iter_trigger_lines(raw):

@@ -4,6 +4,20 @@
 > Lisensi: [`LICENSE`](LICENSE) · Keamanan: [`SECURITY.md`](SECURITY.md) · Kontribusi: [`CONTRIBUTING.md`](CONTRIBUTING.md)  
 > **Tidak menerima PR/Issue publik.** Dokumentasi ini untuk referensi pemilik & deployment sendiri.
 
+> ⚠️ **DISCLAIMER PENTING**  
+> Proyek ini dibagikan **as-is (sebagaimana adanya)** tanpa jaminan apapun — baik tersurat maupun tersirat.  
+> **Penulis tidak bertanggung jawab** atas: kerusakan sistem, kebocoran data, pemblokiran/ban akun Discord,  
+> masalah hukum, kerugian finansial, atau kerusakan reputasi akibat penggunaan, modifikasi, atau deployment kode ini.  
+> **Gunakan sepenuhnya risiko Anda sendiri.**  
+> 
+> **Data sensitif TIDAK TERMASUK** dalam repositori ini (sudah di-`.gitignore`):  
+> - Token bot Discord (`.env`, `*.token`)  
+> - Server bridge Perchance (`bridge/` — browser profile, cookies, session)  
+> - State karakter & memori (`history/*.json`)  
+> - Kartu karakter & token (`characters/*.png`, `characters/*.token`)  
+> - Log runtime (`logs/`)  
+> Setiap deployment **wajib menyiapkan sendiri** per `.env.example` dan struktur folder.
+
 Bot roleplay Discord multi-karakter yang terhubung ke server lokal `perchance-chat-api`
 (folder `bridge/`). Setiap file karakter `.png` di `characters/` dijalankan sebagai
 akun bot Discord sendiri, dengan sesi, lorebook, memori, dan persona yang tersinkron
