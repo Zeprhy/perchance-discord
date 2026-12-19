@@ -50,9 +50,13 @@ class FakeBot:
         self.card = {"name": name}
         self.user = SimpleNamespace(id=user_id)
         self.received = []
+        self.initiatives = []
 
     async def kirim_dan_balas(self, message, prompt, user_name, user_persona, **kwargs):
         self.received.append((message, prompt, user_name, user_persona, kwargs))
+
+    async def generate_initiative(self, channel, message, user_name, user_persona, prompt):
+        self.initiatives.append((channel, message, user_name, user_persona, prompt))
 
 
 async def test_collect_context_membaca_pesan_sejak_giliran_terakhir(monkeypatch):
@@ -170,3 +174,82 @@ async def test_maybe_schedule_reactions_mention_discord_dan_skip_visited():
     )
     assert scheduled_visited == []
     await coordinator.close()
+
+
+def _proactive_setup(monkeypatch, **kwargs):
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    now = [1000.0]
+    coordinator = RPGroupCoordinator(
+        enabled=True,
+        proactive_enabled=True,
+        proactive_idle_seconds=60,
+        proactive_cooldown=300,
+        proactive_max_per_hour=2,
+        clock=lambda: now[0],
+        **kwargs,
+    )
+    seika = FakeBot("seika", "Seika", 10)
+    yume = FakeBot("yume", "Yumenoki", 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+    channel = FakeChannel([])
+    channel.guild = object()
+    message = FakeDiscordMessage(FakeAuthor(99, "Ayu"), "Halo", 1)
+    message.channel = channel
+    coordinator.note_activity(channel, message)
+    return coordinator, now, seika, yume, channel, message
+
+
+async def test_proactive_memulai_topik_setelah_idle_dan_cooldown(monkeypatch):
+    coordinator, now, seika, yume, channel, message = _proactive_setup(monkeypatch)
+
+    # Belum lewat ambang idle.
+    assert await coordinator.maybe_proactive() is None
+
+    now[0] += 61
+    target = await coordinator.maybe_proactive()
+    assert target is seika  # rotasi deterministik bot pertama
+    await asyncio.sleep(0)
+    assert len(seika.initiatives) == 1
+    _, used_message, user_name, _, prompt = seika.initiatives[0]
+    assert used_message is message
+    assert user_name == "Ayu"
+    assert "INISIATIF KARAKTER" in prompt
+    assert "Seika" in prompt
+
+    # Masih dalam cooldown.
+    now[0] += 10
+    assert await coordinator.maybe_proactive() is None
+
+    # Cooldown lewat -> bot berikutnya (rotasi).
+    now[0] += 300
+    assert await coordinator.maybe_proactive() is yume
+    await asyncio.sleep(0)
+    assert len(yume.initiatives) == 1
+
+    # Kuota per jam (2) habis.
+    now[0] += 300
+    assert await coordinator.maybe_proactive() is None
+
+    # Lewat satu jam penuh, kuota kembali.
+    now[0] += 3600
+    assert await coordinator.maybe_proactive() is seika
+    await coordinator.close()
+
+
+async def test_proactive_skip_dm_channel_tanpa_guild_dan_default_off(monkeypatch):
+    coordinator, now, seika, _, channel, message = _proactive_setup(monkeypatch)
+    channel.guild = None  # bukan channel guild
+    now[0] += 61
+    assert await coordinator.maybe_proactive() is None
+
+    # Default config: proactive mati.
+    coordinator_off = RPGroupCoordinator(enabled=True, proactive_enabled=False)
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    coordinator_off.register(FakeBot("seika", "Seika", 10))
+    coordinator_off.register(FakeBot("yume", "Yumenoki", 20))
+    assert await coordinator_off.maybe_proactive() is None
+    await coordinator.close()
+    await coordinator_off.close()

@@ -20,6 +20,11 @@ behaviour/GlobalSystemPrompt.txt
 behaviour/Trigger.txt
 behaviour/UserPersona.txt
 
+# Overlay prompt per karakter (sensitif) — README & .example tetap di-track
+behaviour/CharacterPrompt/*.txt
+!behaviour/CharacterPrompt/.gitkeep
+!behaviour/CharacterPrompt/*.example
+
 # Pertahankan kerangka folder kosong saat di-clone
 characters/*
 !characters/.gitkeep

@@ -13,6 +13,11 @@ from core.config import (
     DEFAULT_USER_PERSONA,
     GROUP_CHAIN_MAX_DEPTH,
     GROUP_MAX_TARGETS_PER_REPLY,
+    GROUP_PROACTIVE_CHECK_INTERVAL,
+    GROUP_PROACTIVE_COOLDOWN,
+    GROUP_PROACTIVE_ENABLED,
+    GROUP_PROACTIVE_IDLE_SECONDS,
+    GROUP_PROACTIVE_MAX_PER_HOUR,
     GROUP_REACTION_COOLDOWN,
     GROUP_RP_ENABLED,
 )
@@ -21,6 +26,15 @@ from core.prompts import load_user_persona
 logger = logging.getLogger(__name__)
 
 MENTION_RE = re.compile(r"<@!?(\d+)>")
+PROACTIVE_PROMPT = (
+    "[INISIATIF KARAKTER]\n"
+    "Suasana channel sedang sepi dan belum ada yang memulai percakapan baru. "
+    "Sebagai {name}, mulailah satu topik atau ajakan aktivitas yang natural dan "
+    "masih nyambung dengan adegan terakhir. Boleh bertanya, menggoda, atau "
+    "menceritakan hal kecil yang baru terjadi. Jangan mengulang pertanyaan yang "
+    "sudah pernah ditanyakan, jangan menulis dialog/aksi untuk karakter lain, "
+    "dan jangan menyebut bahwa kamu sedang memulai percakapan."
+)
 
 
 class RPGroupCoordinator:
@@ -33,6 +47,12 @@ class RPGroupCoordinator:
         max_depth: Optional[int] = None,
         max_targets: Optional[int] = None,
         cooldown: Optional[float] = None,
+        proactive_enabled: Optional[bool] = None,
+        proactive_idle_seconds: Optional[float] = None,
+        proactive_cooldown: Optional[float] = None,
+        proactive_max_per_hour: Optional[int] = None,
+        proactive_check_interval: Optional[float] = None,
+        clock: Optional[Any] = None,
     ) -> None:
         self.enabled = GROUP_RP_ENABLED if enabled is None else enabled
         self.max_depth = GROUP_CHAIN_MAX_DEPTH if max_depth is None else max_depth
@@ -40,13 +60,50 @@ class RPGroupCoordinator:
             GROUP_MAX_TARGETS_PER_REPLY if max_targets is None else max_targets
         )
         self.cooldown = GROUP_REACTION_COOLDOWN if cooldown is None else cooldown
+        self.proactive_enabled = (
+            GROUP_PROACTIVE_ENABLED if proactive_enabled is None else proactive_enabled
+        )
+        self.proactive_idle_seconds = (
+            GROUP_PROACTIVE_IDLE_SECONDS
+            if proactive_idle_seconds is None
+            else proactive_idle_seconds
+        )
+        self.proactive_cooldown = (
+            GROUP_PROACTIVE_COOLDOWN
+            if proactive_cooldown is None
+            else proactive_cooldown
+        )
+        self.proactive_max_per_hour = (
+            GROUP_PROACTIVE_MAX_PER_HOUR
+            if proactive_max_per_hour is None
+            else proactive_max_per_hour
+        )
+        self.proactive_check_interval = (
+            GROUP_PROACTIVE_CHECK_INTERVAL
+            if proactive_check_interval is None
+            else proactive_check_interval
+        )
+        self._clock = clock or time.monotonic
         self._bots: dict[str, Any] = {}
         self._user_to_char: dict[int, str] = {}
         self._last_reaction: dict[tuple[int, int], float] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._last_activity: dict[int, float] = {}
+        self._last_proactive: dict[int, float] = {}
+        self._proactive_history: dict[int, list[float]] = {}
+        self._last_user_message: dict[int, Any] = {}
+        self._proactive_cursor = 0
+        self._proactive_task: Optional[asyncio.Task[Any]] = None
 
     def register(self, bot: Any) -> None:
         self._bots[bot.char_id] = bot
+
+    def registered_characters(self) -> dict[str, str]:
+        """Peta char_id -> nama karakter yang terdaftar di koordinator."""
+        return {
+            char_id: str(bot.card.get("name") or char_id)
+            for char_id, bot in sorted(self._bots.items())
+        }
 
     def other_name_for_user(self, user_id: int, source_bot: Any) -> str:
         """Nama karakter lain berdasarkan ID user Discord (untuk pemicu cemburu)."""
@@ -61,6 +118,120 @@ class RPGroupCoordinator:
     def bind_user(self, bot: Any) -> None:
         if bot.user is not None:
             self._user_to_char[int(bot.user.id)] = bot.char_id
+
+    def note_activity(self, channel: Any, message: Any = None) -> None:
+        """Catat aktivitas user terakhir per channel untuk pemicu inisiatif."""
+        if channel is None or isinstance(channel, discord.DMChannel):
+            return
+        channel_id = int(getattr(channel, "id", 0) or 0)
+        if not channel_id:
+            return
+        self._last_activity[channel_id] = self._clock()
+        if message is not None:
+            self._last_user_message[channel_id] = message
+
+    def start_proactive(self) -> None:
+        """Jalankan loop inisiatif bila diaktifkan (idempoten)."""
+        if not self.enabled or not self.proactive_enabled or len(self._bots) < 2:
+            return
+        if self._proactive_task is not None and not self._proactive_task.done():
+            return
+        self._proactive_task = asyncio.create_task(self._proactive_loop())
+
+    async def _proactive_loop(self) -> None:
+        try:
+            while True:
+                await asyncio.sleep(max(1.0, self.proactive_check_interval))
+                try:
+                    await self.maybe_proactive()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("[PROACTIVE] Loop gagal: %s", exc)
+        except asyncio.CancelledError:
+            raise
+
+    def _eligible_proactive_channel(self, now: float) -> Optional[int]:
+        for channel_id, last_activity in sorted(
+            self._last_activity.items(), key=lambda item: item[1]
+        ):
+            if now - last_activity < self.proactive_idle_seconds:
+                continue
+            last_proactive = self._last_proactive.get(channel_id)
+            if (
+                last_proactive is not None
+                and now - last_proactive < self.proactive_cooldown
+            ):
+                continue
+            history = [
+                stamp
+                for stamp in self._proactive_history.get(channel_id, [])
+                if now - stamp < 3600
+            ]
+            self._proactive_history[channel_id] = history
+            if len(history) >= self.proactive_max_per_hour:
+                continue
+            message = self._last_user_message.get(channel_id)
+            channel = getattr(message, "channel", None)
+            if channel is None or isinstance(channel, discord.DMChannel):
+                continue
+            if getattr(channel, "guild", None) is None:
+                continue
+            return channel_id
+        return None
+
+    def _pick_proactive_bot(self) -> Optional[Any]:
+        ready = [
+            self._bots[char_id]
+            for char_id in sorted(self._bots)
+            if getattr(self._bots[char_id], "user", None) is not None
+        ]
+        if not ready:
+            return None
+        bot = ready[self._proactive_cursor % len(ready)]
+        self._proactive_cursor += 1
+        return bot
+
+    async def maybe_proactive(self, now: Optional[float] = None) -> Optional[Any]:
+        """Pilih satu karakter untuk memulai topik bila channel sudah sepi."""
+        if not self.enabled or not self.proactive_enabled or len(self._bots) < 2:
+            return None
+        self._tasks = {task for task in self._tasks if not task.done()}
+        if self._tasks:
+            return None
+        current = self._clock() if now is None else now
+        channel_id = self._eligible_proactive_channel(current)
+        if channel_id is None:
+            return None
+        target = self._pick_proactive_bot()
+        message = self._last_user_message.get(channel_id)
+        channel = getattr(message, "channel", None)
+        if target is None or message is None or channel is None:
+            return None
+        self._last_proactive[channel_id] = current
+        self._proactive_history.setdefault(channel_id, []).append(current)
+        task = asyncio.create_task(self._run_initiative(target, channel, message))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return target
+
+    async def _run_initiative(self, target: Any, channel: Any, message: Any) -> None:
+        try:
+            user_name, user_persona = load_user_persona(
+                DEFAULT_USER_NAME, DEFAULT_USER_PERSONA
+            )
+            prompt = PROACTIVE_PROMPT.format(
+                name=target.card.get("name", "karakter")
+            )
+            await target.generate_initiative(
+                channel, message, user_name, user_persona, prompt
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "[PROACTIVE] %s gagal: %s", getattr(target, "char_id", "?"), exc
+            )
 
     def name_for_author(self, author: Any) -> str:
         author_id = int(getattr(author, "id", 0) or 0)
@@ -249,6 +420,9 @@ class RPGroupCoordinator:
             logger.warning("[GROUP] Reaksi %s gagal: %s", getattr(target, "char_id", "?"), exc)
 
     async def close(self) -> None:
+        if self._proactive_task is not None:
+            self._proactive_task.cancel()
+            self._proactive_task = None
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()

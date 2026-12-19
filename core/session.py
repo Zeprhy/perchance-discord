@@ -20,7 +20,13 @@ from core.config import (
     ENERGY_DECAY_PER_TURN,
     SLEEP_ENERGY_RESTORE,
 )
-from core.prompts import load_global_system_prompt, merge_rules
+from core.continuity import check_scene_continuity
+from core.prompts import (
+    load_character_prompt,
+    load_global_system_prompt,
+    merge_character_prompt,
+    merge_rules,
+)
 from core.rpg_state import (
     apply_action_effects,
     apply_sleep_effects,
@@ -184,12 +190,33 @@ class CharacterSession:
             char_name=self.card.get("name", ""),
         )
 
+    def character_prompt(self, user_name: str = "") -> str:
+        """Teks overlay prompt karakter aktif (kosong bila file tidak ada)."""
+        overlay = load_character_prompt(
+            self.char_id,
+            char_name=self.card.get("name", ""),
+            user_name=user_name,
+        )
+        return overlay.text
+
+    def continuity_report(self, group: Any = None):
+        return check_scene_continuity(
+            self.state,
+            char_id=self.char_id,
+            char_name=self.card.get("name", ""),
+            group=group,
+        )
+
+    def continuity_warning(self, group: Any = None) -> str:
+        return self.continuity_report(group=group).warning_text()
+
     def _gabung_extra(self, user_name: str, extra_instruction: str = "") -> str:
         context = self.roleplay_context(user_name)
         extra = (extra_instruction or "").strip()
-        if extra and context:
-            return f"{extra}\n\n{context}"
-        return extra or context
+        overlay = self.character_prompt(user_name)
+        warning = self.continuity_warning()
+        parts = [part for part in (extra, overlay, warning, context) if part]
+        return "\n\n".join(parts)
 
     def build_extra_instruction(self, user_name: str, extra_instruction: str = "") -> str:
         """Gabungkan roleplay_context + instruksi tambahan untuk generate."""
@@ -278,11 +305,19 @@ class CharacterSession:
         char_name = self.card["name"]
         instruction = susun_instruction(self.card, user_name, user_persona)
         global_prompt = load_global_system_prompt(char_name=char_name, user_name=user_name)
-        rules_final = merge_rules([f"Tetap dalam karakter sebagai {char_name}."], global_prompt)
+        overlay = load_character_prompt(
+            self.char_id, char_name=char_name, user_name=user_name
+        )
+        if overlay and not overlay.override:
+            instruction = f"{instruction}\n\n[PROMPT KARAKTER]\n{overlay.text}"
+        effective_prompt = merge_character_prompt(global_prompt, overlay)
+        rules_final = merge_rules(
+            [f"Tetap dalam karakter sebagai {char_name}."], effective_prompt
+        )
 
         reminder = f"Balaslah secara natural dalam roleplay sebagai {char_name}."
-        if global_prompt:
-            reminder = f"{reminder}\n\n{global_prompt}"
+        if effective_prompt:
+            reminder = f"{reminder}\n\n{effective_prompt}"
 
         greeting = (
             ganti_placeholder(self.card["first_mes"], char_name, user_name)

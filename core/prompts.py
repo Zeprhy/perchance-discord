@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from core.cache import FileCache
@@ -9,6 +10,10 @@ from core.config import BEHAVIOUR_DIR
 GLOBAL_PROMPT_PATH = BEHAVIOUR_DIR / "GlobalSystemPrompt.txt"
 USER_PERSONA_PATH = BEHAVIOUR_DIR / "UserPersona.txt"
 TRIGGER_PATH = BEHAVIOUR_DIR / "Trigger.txt"
+CHARACTER_PROMPT_DIR = BEHAVIOUR_DIR / "CharacterPrompt"
+
+OVERRIDE_MARKER = "[OVERRIDE]"
+_UNSAFE_NAME_CHARS = '<>:"/\\|?*'
 
 _cache = FileCache()
 
@@ -87,6 +92,72 @@ def load_global_system_prompt(char_name: str = "", user_name: str = "") -> str:
     if not content:
         content = DEFAULT_GLOBAL_SYSTEM_PROMPT
     return replace_placeholders(content, char_name=char_name, user_name=user_name)
+
+
+# ============================================================
+# Character-specific prompt overlay
+# behaviour/CharacterPrompt/<char_id>.txt
+# ============================================================
+
+
+@dataclass(frozen=True)
+class CharacterPrompt:
+    """Hasil parsing overlay prompt karakter."""
+
+    text: str = ""
+    override: bool = False
+
+    def __bool__(self) -> bool:
+        return bool(self.text)
+
+
+def character_prompt_path(char_id: str) -> Path:
+    """Path overlay yang aman: hanya nama file di dalam folder overlay."""
+    stem = Path(str(char_id or "").strip()).name
+    safe = "".join(
+        ch for ch in stem if ch not in _UNSAFE_NAME_CHARS and ord(ch) >= 32
+    ).strip(" .")
+    if not safe:
+        return CHARACTER_PROMPT_DIR / "_invalid.txt"
+    return CHARACTER_PROMPT_DIR / f"{safe}.txt"
+
+
+def load_character_prompt(
+    char_id: str, char_name: str = "", user_name: str = ""
+) -> CharacterPrompt:
+    """Muat overlay karakter.
+
+    Default: *additive* ke global prompt. Bila baris pertama yang tidak kosong
+    adalah ``[OVERRIDE]``, overlay menggantikan global prompt untuk karakter ini.
+    """
+    raw = _cache.read_text(character_prompt_path(char_id)).strip()
+    if not raw:
+        return CharacterPrompt()
+
+    override = False
+    lines = raw.splitlines()
+    first_index = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if first_index is not None and lines[first_index].strip().upper() == OVERRIDE_MARKER:
+        override = True
+        lines = lines[:first_index] + lines[first_index + 1 :]
+        raw = "\n".join(lines).strip()
+    if not raw:
+        return CharacterPrompt()
+
+    return CharacterPrompt(
+        text=replace_placeholders(raw, char_name=char_name, user_name=user_name),
+        override=override,
+    )
+
+
+def merge_character_prompt(global_prompt: str, overlay: CharacterPrompt) -> str:
+    """Gabungkan global prompt dengan overlay karakter sesuai prioritas."""
+    base = (global_prompt or "").strip()
+    if not overlay:
+        return base
+    if overlay.override:
+        return overlay.text.strip()
+    return f"{base}\n\n{overlay.text.strip()}".strip()
 
 
 def merge_rules(base_rules: list[str] | None, global_prompt: str) -> list[str]:

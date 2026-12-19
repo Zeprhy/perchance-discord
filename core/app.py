@@ -155,6 +155,9 @@ async def main() -> None:
                 group.register(bot)
             tasks.append(bot.start(entry["token"]))
 
+        if group is not None:
+            group.start_proactive()
+
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for result in results:
             if isinstance(result, Exception):

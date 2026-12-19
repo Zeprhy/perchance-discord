@@ -9,6 +9,7 @@ from typing import Any, Awaitable, Callable, Optional, TypeVar
 import httpx
 
 from core.config import MAX_MEMORY_CHARS
+from core.correlation import get_correlation_id
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,15 @@ class PerchanceBridgeClient:
         headers = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        kwargs: dict[str, Any] = {}
+
+        async def _inject_correlation_id(request: httpx.Request) -> None:
+            correlation_id = get_correlation_id()
+            if correlation_id and "X-Correlation-ID" not in request.headers:
+                request.headers["X-Correlation-ID"] = correlation_id
+
+        kwargs: dict[str, Any] = {
+            "event_hooks": {"request": [_inject_correlation_id]},
+        }
         if transport is not None:
             kwargs["transport"] = transport
         self.client = httpx.AsyncClient(
@@ -118,17 +127,55 @@ class PerchanceBridgeClient:
         data = res.json()
         return data if isinstance(data, list) else []
 
+    async def buat_lore(
+        self,
+        remote_char_id: str,
+        *,
+        keys: list[str],
+        content: str,
+        position: str = "before",
+        priority: int = 0,
+        enabled: bool = True,
+        comment: str = "",
+    ) -> dict[str, Any]:
+        res = await self.client.post(
+            f"/v1/characters/{remote_char_id}/lore",
+            json={
+                "keys": list(keys),
+                "content": content,
+                "position": position,
+                "priority": priority,
+                "enabled": enabled,
+                "comment": comment,
+            },
+        )
+        res.raise_for_status()
+        try:
+            data = res.json()
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    async def patch_lore(self, lore_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        res = await self.client.patch(f"/v1/lore/{lore_id}", json=payload)
+        res.raise_for_status()
+        try:
+            data = res.json()
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
     async def tambah_lore(self, remote_char_id: str, lore_items: list[dict[str, Any]]) -> None:
         for item in lore_items:
-            res = await self.client.post(
-                f"/v1/characters/{remote_char_id}/lore",
-                json={
-                    "keys": item["keys"],
-                    "content": item["content"],
-                    "position": item.get("position", "before"),
-                },
+            await self.buat_lore(
+                remote_char_id,
+                keys=item["keys"],
+                content=item["content"],
+                position=item.get("position", "before"),
+                priority=int(item.get("priority", 0)),
+                enabled=bool(item.get("enabled", True)),
+                comment=str(item.get("comment", "")),
             )
-            res.raise_for_status()
 
     async def ambil_lore(self, remote_char_id: str) -> list[dict[str, Any]]:
         res = await self.client.get(f"/v1/characters/{remote_char_id}/lore")

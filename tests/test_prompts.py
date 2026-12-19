@@ -99,3 +99,42 @@ def test_load_triggers_for_character(tmp_path, monkeypatch):
         "sei",
         "halo",
     ]
+
+
+def test_character_prompt_overlay_additive_override_dan_placeholder(tmp_path, monkeypatch):
+    overlay_dir = tmp_path / "CharacterPrompt"
+    overlay_dir.mkdir()
+    monkeypatch.setattr(prompts, "_cache", FileCache())
+    monkeypatch.setattr(prompts, "CHARACTER_PROMPT_DIR", overlay_dir)
+    overlay_path = overlay_dir / "seika.txt"
+
+    assert prompts.load_character_prompt("seika", "Seika", "Ayu") == prompts.CharacterPrompt()
+    assert prompts.merge_character_prompt("global", prompts.CharacterPrompt()) == "global"
+
+    overlay_path.write_text("Tsundere ke {{user}}, aku {{char}}.", encoding="utf-8")
+    overlay = prompts.load_character_prompt("seika", "Seika", "Ayu")
+    assert overlay.override is False
+    assert overlay.text == "Tsundere ke Ayu, aku Seika."
+    merged = prompts.merge_character_prompt("GLOBAL PROMPT", overlay)
+    assert merged.startswith("GLOBAL PROMPT")
+    assert "Tsundere ke Ayu, aku Seika." in merged
+
+    overlay_path.write_text(
+        "\n[OVERRIDE]\nHanya prompt {{char}}.\n", encoding="utf-8"
+    )
+    _bump_mtime(overlay_path)
+    override = prompts.load_character_prompt("seika", "Seika", "Ayu")
+    assert override.override is True
+    assert override.text == "Hanya prompt Seika."
+    assert prompts.merge_character_prompt("GLOBAL PROMPT", override) == "Hanya prompt Seika."
+
+
+def test_character_prompt_path_aman_dari_traversal(tmp_path, monkeypatch):
+    overlay_dir = tmp_path / "CharacterPrompt"
+    monkeypatch.setattr(prompts, "CHARACTER_PROMPT_DIR", overlay_dir)
+
+    path = prompts.character_prompt_path("../../rahasia")
+    assert path.parent == overlay_dir
+    assert path.name == "rahasia.txt"
+    assert prompts.character_prompt_path("..").parent == overlay_dir
+    assert prompts.character_prompt_path("..").name == "_invalid.txt"

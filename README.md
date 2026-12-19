@@ -47,11 +47,11 @@ start_rp.bat                  # atau: python bot_monitor.py
 ## Struktur Proyek
 
 ```
-core/        Inti runtime: config, bridge client, sesi, state, routing, prompt, logging
+core/        Inti runtime: config, bridge client, sesi, state, routing, prompt, logging, continuity
 commands/    Handler perintah: router, aksi, roleplay, gambar, sesi/memori, persona
 ui/          Format balasan RP, embed bantuan, style.txt
-tools/       GUI Bot Monitor (startup terurut, auto-restart, log harian)
-behaviour/   GlobalSystemPrompt.txt, UserPersona.txt, Trigger.txt
+tools/       GUI Bot Monitor (host) + CLI editor lorebook (lore_editor.py)
+behaviour/   GlobalSystemPrompt.txt, UserPersona.txt, Trigger.txt, CharacterPrompt/<id>.txt
 characters/  File kartu karakter (*.png) dan token bot (*.token)
 history/     State runtime per karakter (*_state.json, flag avatar)
 logs/        Log runtime bot.log dan monitor-YYYYMMDD.log
@@ -92,6 +92,31 @@ Bridge juga bisa dijalankan manual dari folder `bridge/`:
 python -m uvicorn perchance_chat_api.main:app --host 127.0.0.1 --port 8000
 ```
 
+## Docker Compose (Opsional)
+
+`docker-compose.yml` menyediakan dua service: `bridge` (Playwright/Chromium + volume
+`bridge/data`, healthcheck `/v1/health`) dan `bot` (`python main.py`, volume `characters/`,
+`history/`, `behaviour/`, `logs/`, `env_file: .env`, menunggu `bridge` sehat).
+
+```bash
+cp .env.example .env
+cp bridge/.env.example bridge/.env   # bila bridge/.env belum ada
+docker compose up -d --build
+docker compose logs -f bot
+```
+
+Catatan Docker:
+
+- Di dalam network compose, bot otomatis memakai `PERCHANCE_API_URL=http://bridge:8000`
+  (bukan `127.0.0.1`); bridge hanya di-publish ke `127.0.0.1:8000` di host.
+- `ACC_HEADLESS` default `true` di container; bisa arahkan `BRIDGE_CDP_URL` ke browser CDP
+  host bila perlu. `ACC_DB_PATH`/`ACC_DATA_DIR` diarahkan ke volume `/app/data`.
+- **`tools/monitor.py` (GUI Tkinter) sengaja tidak dijalankan di container** karena butuh
+  display dan path Python Windows. Perannya di Docker diganti `restart: unless-stopped` +
+  healthcheck; GUI Bot Monitor tetap dipakai di host Windows.
+- `.env`, `bridge/.env`, karakter, history, log, dan prompt aktif tidak di-bake ke image
+  (lihat `Dockerfile`, `bridge/Dockerfile`, `.dockerignore`).
+
 ## Konfigurasi Environment
 
 Semua opsional; dibaca dari environment atau file `.env` di root proyek:
@@ -108,6 +133,11 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `GROUP_CHAIN_MAX_DEPTH` | `2` | Batas kedalaman reaksi berantai antar-karakter |
 | `GROUP_MAX_TARGETS_PER_REPLY` | `2` | Maksimal karakter yang bereaksi per balasan |
 | `GROUP_REACTION_COOLDOWN` | `12` | Jeda minimal (detik) reaksi ke karakter yang sama di channel |
+| `GROUP_PROACTIVE_ENABLED` | `false` | Inisiatif group RP: karakter memulai topik saat channel sepi (default mati) |
+| `GROUP_PROACTIVE_IDLE_SECONDS` | `180` | Lama channel tanpa aktivitas sebelum inisiatif boleh jalan |
+| `GROUP_PROACTIVE_COOLDOWN` | `300` | Jeda minimal (detik) antar inisiatif di channel yang sama |
+| `GROUP_PROACTIVE_MAX_PER_HOUR` | `3` | Kuota maksimal inisiatif per channel per jam |
+| `GROUP_PROACTIVE_CHECK_INTERVAL` | `30` | Interval loop pengecekan inisiatif (detik) |
 | `ORPHAN_CLEANUP_ENABLED` | `true` | Bersihkan karakter/chat remote yatim saat bot utama startup |
 | `ORPHAN_CLEANUP_GRACE_SECONDS` | `60` | Remote yang lebih baru dari ini tidak dianggap orphan |
 | `ENERGY_DECAY_PER_TURN` | `2` | Pengurangan energi karakter tiap giliran RP |
@@ -115,6 +145,7 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `SLEEP_ENERGY_RESTORE` | `100` | Energi karakter setelah `!sleep` |
 | `VN_ENABLED` | `false` | Default awal tombol pilihan Visual Novel (bisa diubah lewat `!vn on/off`) |
 | `RP_DIALOGUE_LENGTH` | `medium` | Default awal panjang dialog RP (`short`/`medium`/`long`); bisa diubah dari GUI Bot Monitor |
+| `LOG_FORMAT` | `text` | Format log bot: `text` (ramah GUI monitor) atau `json` (structured logging) |
 | `DEFAULT_USER_NAME` | `User` | Nama user default bila `UserPersona.txt` kosong |
 | `DEFAULT_USER_PERSONA` | kosong | Deskripsi user default |
 
@@ -159,6 +190,64 @@ Group RP: sebelum generate, tiap karakter menerima konteks pesan user & karakter
 channel sejak giliran terakhirnya. Bila balasan menyebut nama karakter lain (atau
 `@mention`), karakter tersebut dijadwalkan merespons dengan batas kedalaman, cooldown, dan
 maksimal target di atas agar percakapan tidak berputar tanpa henti.
+
+Bila `GROUP_PROACTIVE_ENABLED=true` dan ada minimal dua karakter, bot mengecek channel
+guild yang sudah sepi (bukan DM) lalu memilih satu karakter secara rotasi untuk memulai
+topik/inisiatif lewat generate yang sama tanpa mengirim pesan user palsu ke histori.
+Dibatasi kuota per jam, cooldown, dan jeda antar inisiatif; default mati.
+
+## Prompt Karakter (Overlay)
+
+Setiap karakter bisa punya instruksi tambahan sendiri di
+`behaviour/CharacterPrompt/<char_id>.txt` (nama file sama dengan `<char_id>.png`).
+Templat contoh ada di `behaviour/CharacterPrompt/example.txt.example`; file `*.txt` asli
+di-ignore git.
+
+- Default **additif**: isi digabung ke prompt setelah overlay global; placeholder
+  `{{char}}` dan `{{user}}` diproses seperti prompt lain.
+- Bila baris non-kosong pertama berisi `[OVERRIDE]`, isi file menggantikan global prompt
+  untuk karakter tersebut.
+- Prioritas perakitan: instruksi mode/runtime (panjang dialog, VN, `!tod`, dll.) tetap di
+  atas, lalu overlay karakter, lalu konteks roleplay/global.
+- File di-cache berdasarkan mtime; edit langsung berlaku tanpa restart. File kosong
+  diabaikan.
+
+## Lorebook & Kontinuitas Adegan
+
+Editor lorebook remote (memakai endpoint bridge `POST/GET/PATCH/DELETE /v1/lore`):
+
+```bash
+python -m tools.lore_editor list --char Seika
+python -m tools.lore_editor list --char Seika --json
+python -m tools.lore_editor add --char Seika --keys "teh,kafe" \
+  --content "Seika suka teh hangat di kafe dekat stasiun." \
+  --position before --priority 2 --comment "fakta tetap"
+python -m tools.lore_editor edit --lore-id lore_xxx --priority 5 --disable
+python -m tools.lore_editor delete --lore-id lore_xxx        # minta konfirmasi; --yes untuk lewati
+```
+
+CLI memakai `PERCHANCE_API_URL` dan `PERCHANCE_BEARER_TOKEN` yang sama dengan bot. Catatan:
+saat kartu karakter berubah (atau sesi remote dibuat ulang), bot menyinkronkan ulang lore
+dari kartu sehingga entri manual bisa tertimpa aturan sinkronisasi tersebut.
+
+**Scene continuity checker** (`core/continuity.py`) berjalan otomatis sebelum generate:
+memeriksa lokasi/waktu/suasana (`world_state`), outfit, mode, keberadaan nama karakter
+(termasuk apakah terdaftar di `RPGroupCoordinator`), serta konflik waktu vs suasana.
+Temuan ditambahkan ke `extra_instruction` sebagai blok
+`[KONTINUITAS ADEGAN — peringatan, bukan larangan]`, tidak memblokir balasan. Lengkapi
+adegan lewat `!scene`, `!timeskip`, `!outfit`, dan `!mode` untuk menghilangkan peringatan.
+
+## Observability
+
+- **Structured logging**: set `LOG_FORMAT=json` agar `logs/bot.log` dan stdout berisi JSON
+  per baris (`ts`, `level`, `logger`, `message`, `event`, `correlation_id`, `char_id`,
+  `chat_id`, `channel_id`, `message_id`, `duration_ms`, `status`). Correlation id dibuat
+  per pesan Discord dan diteruskan ke bridge lewat header `X-Correlation-ID`.
+- Isi pesan mentah, token, dan rahasia tidak ditulis ke log; field hanya metadata.
+- **Metrik Prometheus bridge**: `GET http://127.0.0.1:8000/metrics` (request duration,
+  generate counter, stream token, error, active chars, memory chars). Lindungi dengan
+  `ACC_METRICS_TOKEN` di `bridge/.env`; kirim lewat header `X-Metrics-Token: <token>`
+  (atau Bearer token terpisah dari `ACC_API_KEY`). Log bridge diatur `ACC_LOG_FORMAT=json|text`.
 
 ## Pengujian
 

@@ -4,6 +4,8 @@ import httpx
 import pytest
 
 from core.config import CHAT_SETTINGS, CHAT_SETTINGS_VERSION
+from core.cache import FileCache
+import core.prompts as prompts
 from core.session import CharacterSession
 
 CARD = {
@@ -202,6 +204,29 @@ def _session(tmp_path, bridge: FakeBridge) -> CharacterSession:
         bridge=bridge,
         state_path=tmp_path / "seika_state.json",
     )
+
+
+async def test_character_overlay_masuk_extra_dan_payload(tmp_path, monkeypatch):
+    overlay_dir = tmp_path / "CharacterPrompt"
+    overlay_dir.mkdir()
+    (overlay_dir / "seika.txt").write_text(
+        "Sifat tsundere {{char}} ke {{user}}.", encoding="utf-8"
+    )
+    monkeypatch.setattr(prompts, "CHARACTER_PROMPT_DIR", overlay_dir)
+    monkeypatch.setattr(prompts, "_cache", FileCache())
+
+    bridge = FakeBridge()
+    session = _session(tmp_path, bridge)
+
+    extra = session.build_extra_instruction("Ayu", "mode khusus")
+    assert extra.startswith("mode khusus")
+    assert "Sifat tsundere Seika ke Ayu." in extra
+
+    payload = session._character_payload("Ayu", "ramah")
+    assert "[PROMPT KARAKTER]" in payload["instruction"]
+    assert "Sifat tsundere Seika ke Ayu." in payload["instruction"]
+    assert "Sifat tsundere Seika ke Ayu." in payload["reminder"]
+    assert any("Sifat tsundere Seika ke Ayu." in rule for rule in payload["strict_rules"])
 
 
 async def test_ensure_ready_membuat_karakter_lore_dan_chat_dengan_settings(tmp_path):

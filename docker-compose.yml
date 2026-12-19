@@ -1,0 +1,67 @@
+services:
+  bridge:
+    build:
+      context: ./bridge
+    env_file:
+      - path: ./bridge/.env
+        required: false
+    environment:
+      # Bind ke semua interface di dalam network compose (bukan host).
+      ACC_HOST: 0.0.0.0
+      ACC_PORT: "8000"
+      ACC_DB_PATH: /app/data/perchance-chat.db
+      ACC_DATA_DIR: /app/data
+      # Chromium bawaan container butuh headless; atau tunjuk CDP browser host.
+      ACC_HEADLESS: ${BRIDGE_HEADLESS:-true}
+      ACC_CHROME_CDP_URL: ${BRIDGE_CDP_URL:-}
+    volumes:
+      - ./bridge/data:/app/data
+    ports:
+      # Hanya bisa diakses dari host (bot di network compose memakai http://bridge:8000).
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/health', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+    restart: unless-stopped
+    networks:
+      - rp-net
+
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      # Nama service compose, menggantikan 127.0.0.1 dari .env host.
+      PERCHANCE_API_URL: http://bridge:8000
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+    volumes:
+      - ./characters:/app/characters
+      - ./history:/app/history
+      - ./behaviour:/app/behaviour
+      - ./logs:/app/logs
+    depends_on:
+      bridge:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - rp-net
+
+  # GUI Bot Monitor (Tkinter, tools/monitor.py) sengaja TIDAK dijalankan di
+  # container: butuh display + path Python Windows. Perannya digantikan
+  # restart policy + healthcheck di atas; GUI tetap dipakai di host Windows.
+
+networks:
+  rp-net:
+    driver: bridge

@@ -66,11 +66,23 @@ BRIDGE_STARTUP_WAIT_SECONDS = env_int("BRIDGE_STARTUP_WAIT", 90)
 # Streaming balasan via /generate/stream (preview live di Discord lalu diformat).
 STREAM_REPLIES = env_bool("STREAM_REPLIES", True)
 
+# Format log runtime: "text" (default, ramah GUI monitor) atau "json" (terstruktur).
+LOG_FORMAT = env_str("LOG_FORMAT", "text").strip().lower()
+if LOG_FORMAT not in {"text", "json"}:
+    LOG_FORMAT = "text"
+
 # Group RP antar-karakter: konteks lintas bot + reaksi berantai saat nama disebut.
 GROUP_RP_ENABLED = env_bool("GROUP_RP_ENABLED", True)
 GROUP_CHAIN_MAX_DEPTH = env_int("GROUP_CHAIN_MAX_DEPTH", 2)
 GROUP_MAX_TARGETS_PER_REPLY = env_int("GROUP_MAX_TARGETS_PER_REPLY", 2)
 GROUP_REACTION_COOLDOWN = env_float("GROUP_REACTION_COOLDOWN", 12.0)
+
+# Inisiatif group RP: karakter memulai topik saat channel sudah sepi.
+GROUP_PROACTIVE_ENABLED = env_bool("GROUP_PROACTIVE_ENABLED", False)
+GROUP_PROACTIVE_IDLE_SECONDS = env_float("GROUP_PROACTIVE_IDLE_SECONDS", 180.0)
+GROUP_PROACTIVE_COOLDOWN = env_float("GROUP_PROACTIVE_COOLDOWN", 300.0)
+GROUP_PROACTIVE_MAX_PER_HOUR = env_int("GROUP_PROACTIVE_MAX_PER_HOUR", 3)
+GROUP_PROACTIVE_CHECK_INTERVAL = env_float("GROUP_PROACTIVE_CHECK_INTERVAL", 30.0)
 
 # Pembersihan karakter/chat remote yatim di bridge saat bot utama startup.
 ORPHAN_CLEANUP_ENABLED = env_bool("ORPHAN_CLEANUP_ENABLED", True)

@@ -37,9 +37,13 @@ Jika kamu menemukan celah keamanan yang **spesifik pada kode repositori ini** (b
 
 ## Hardening Default (Sudah Diterapkan)
 
-- Token/secret **hanya** di `.env` (di-ignore git)
+- Token/secret **hanya** di `.env` (di-ignore git); image Docker tidak membawa `.env`,
+  karakter, history, log, atau prompt aktif (diserahkan lewat volume/env_file)
 - Bridge & data runtime (`bridge/`, `history/`, `characters/`, `logs/`) di-ignore git
+- Overlay prompt sensitif `behaviour/CharacterPrompt/*.txt` di-ignore git (template `.example` tetap di-track)
 - `PERCHANCE_BEARER_TOKEN` terpisah dari token Discord
+- Structured log (`LOG_FORMAT=json`) hanya metadata + correlation id; tidak mencatat token, isi pesan mentah, atau `.env`
+- Endpoint `/metrics` bridge dibatasi localhost dan opsional token terpisah `ACC_METRICS_TOKEN` (bukan bearer bridge)
 - Auto-restart terbatas (max 3×/5 menit) mencegah loop crash
 - Shared turn lock mencegah race condition antar bot
 - Temporary chat `!mind`/`!peek` selalu dihapus di `finally` block

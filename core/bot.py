@@ -15,6 +15,7 @@ from commands.router import handle_feature_command
 from core.bridge_client import BridgeGenerationError, PerchanceBridgeClient
 from core.cache import file_signature
 from core.cleanup import cleanup_orphan_remotes
+from core.correlation import new_correlation_id, set_correlation_id
 from core.config import (
     DEFAULT_USER_NAME,
     DEFAULT_USER_PERSONA,
@@ -288,6 +289,83 @@ class CharacterBot(discord.Client):
                 extra_instruction=extra_instruction,
             )
 
+    async def generate_initiative(
+        self,
+        channel: Any,
+        message: Any,
+        user_name: str,
+        user_persona: str,
+        prompt: str,
+    ) -> Optional[str]:
+        """Karakter memulai topik sendiri tanpa pesan user baru.
+
+        Berbeda dari ``kirim_dan_balas``: tidak mengirim pesan user palsu ke
+        bridge, jadi histori RP tetap bersih.
+        """
+        async with self.turn_lock:
+            try:
+                chat_id = await self.session.ensure_ready(user_name, user_persona)
+                context_fn = getattr(self.session, "roleplay_context", None)
+                roleplay_context = context_fn(user_name) if callable(context_fn) else ""
+                warn_fn = getattr(self.session, "continuity_warning", None)
+                continuity_warning = warn_fn(self.group) if callable(warn_fn) else ""
+                overlay_fn = getattr(self.session, "character_prompt", None)
+                overlay = overlay_fn(user_name) if callable(overlay_fn) else ""
+                vn_enabled = is_vn_enabled()
+                extra_parts = [
+                    part.strip()
+                    for part in (
+                        roleplay_context,
+                        continuity_warning,
+                        overlay,
+                        dialogue_length_instruction(),
+                        VN_INSTRUCTION if vn_enabled else "",
+                        prompt,
+                    )
+                    if part and part.strip()
+                ]
+                balasan = await self._generate_retry(
+                    chat_id, extra_instruction="\n\n".join(extra_parts)
+                )
+                if not balasan:
+                    return None
+
+                reply_text = balasan
+                vn_choices: list[Any] = []
+                if vn_enabled:
+                    reply_text, vn_choices = parse_vn_choices(balasan)
+
+                reply_view = RPResponseView(self, choices=vn_choices, invoker_id=None)
+                embed_color = embed_color_for_session(getattr(self, "session", None))
+                sent = await send_formatted_reply(
+                    message,
+                    reply_text,
+                    view=reply_view,
+                    embed_color=embed_color,
+                )
+                if sent is None:
+                    return None
+                if hasattr(reply_view, "attach_message"):
+                    reply_view.attach_message(sent)
+                channel_id = getattr(channel, "id", 0)
+                self._last_reply_messages[channel_id] = sent
+                await self._set_active_reply_view(channel_id, sent, reply_view)
+                return reply_text
+            except (httpx.HTTPStatusError, BridgeGenerationError) as exc:
+                if isinstance(exc, httpx.HTTPStatusError):
+                    status = exc.response.status_code
+                else:
+                    status = exc.status_code
+                logger.warning(
+                    "[PROACTIVE %s] HTTP %s saat inisiatif.", self.card["name"], status
+                )
+                return None
+            except Exception as exc:
+                logger.warning(
+                    "[PROACTIVE %s] Gagal memulai inisiatif: %s", self.card["name"], exc
+                )
+                return None
+
     async def kirim_dan_balas(
         self,
         message: discord.Message,
@@ -303,6 +381,7 @@ class CharacterBot(discord.Client):
     ) -> Optional[str]:
         """Kirim pesan ke bridge, generate balasan, lalu balas ke Discord."""
         async with self.turn_lock:
+            started_at = time.monotonic()
             async with message.channel.typing():
                 preview: dict[str, Any] = {
                     "message": None,
@@ -354,6 +433,14 @@ class CharacterBot(discord.Client):
                     context_fn = getattr(self.session, "roleplay_context", None)
                     if callable(context_fn):
                         roleplay_context = context_fn(user_name) or ""
+                    continuity_warning = ""
+                    warn_fn = getattr(self.session, "continuity_warning", None)
+                    if callable(warn_fn):
+                        continuity_warning = warn_fn(self.group) or ""
+                    character_overlay = ""
+                    overlay_fn = getattr(self.session, "character_prompt", None)
+                    if callable(overlay_fn):
+                        character_overlay = overlay_fn(user_name) or ""
                     vn_enabled = format_rp and is_vn_enabled()
                     dialogue_instruction = (
                         dialogue_length_instruction() if format_rp else ""
@@ -363,6 +450,8 @@ class CharacterBot(discord.Client):
                         for part in (
                             group_context,
                             roleplay_context,
+                            continuity_warning,
+                            character_overlay,
                             dialogue_instruction,
                             VN_INSTRUCTION if vn_enabled else "",
                         )
@@ -419,6 +508,20 @@ class CharacterBot(discord.Client):
                     if sent is not None:
                         channel_id = getattr(message.channel, "id", 0)
                         self._last_reply_messages[channel_id] = sent
+                        logger.info(
+                            "[REPLY %s] Balasan terkirim",
+                            self.card.get(
+                                "name", getattr(self, "char_id", "karakter")
+                            ),
+                            extra={
+                                "event": "reply_sent",
+                                "char_id": getattr(self, "char_id", ""),
+                                "chat_id": chat_id,
+                                "channel_id": channel_id,
+                                "message_id": getattr(message, "id", None),
+                                "duration_ms": int((time.monotonic() - started_at) * 1000),
+                            },
+                        )
                         if format_rp and reply_view is not None:
                             await self._set_active_reply_view(channel_id, sent, reply_view)
                         if notify_group and self.group is not None:
@@ -586,6 +689,23 @@ class CharacterBot(discord.Client):
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or self.user is None:
             return
+
+        set_correlation_id(new_correlation_id())
+        logger.info(
+            "[MSG %s] Pesan diterima",
+            self.card.get("name", getattr(self, "char_id", "karakter")),
+            extra={
+                "event": "message_received",
+                "char_id": getattr(self, "char_id", ""),
+                "channel_id": getattr(message.channel, "id", None),
+                "message_id": getattr(message, "id", None),
+            },
+        )
+
+        if self.group is not None:
+            note_activity = getattr(self.group, "note_activity", None)
+            if callable(note_activity):
+                note_activity(message.channel, message)
 
         is_mentioned = self.user in message.mentions
         is_dm = isinstance(message.channel, discord.DMChannel)
