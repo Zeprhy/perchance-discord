@@ -20,6 +20,10 @@ STRUCTURED_FIELDS = (
     "duration_ms",
     "status",
     "http_status",
+    "error_type",
+    "code",
+    "verified",
+    "ready",
 )
 
 

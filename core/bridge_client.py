@@ -37,6 +37,27 @@ def is_transient_bridge_error(exc: BaseException) -> bool:
     return isinstance(exc, (httpx.TimeoutException, httpx.TransportError))
 
 
+def _is_safe_nonstream_retry(exc: BaseException) -> bool:
+    """True hanya bila POST /generate pasti belum menyimpan pesan assistant.
+
+    - ConnectError/ConnectTimeout terjadi sebelum request terkirim.
+    - HTTPStatusError dari bridge dengan field ``code`` adalah error sebelum
+      tahap persistensi (PerchanceError). Respons 502/503/504 tanpa ``code``
+      bisa berasal dari proxy setelah server menyimpan, jadi tidak di-retry.
+    - Timeout/putus koneksi di tengah request bersifat ambigu: cek balasan
+      tersimpan dulu, tetapi jangan kirim ulang request.
+    """
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError):
+        try:
+            body = exc.response.json()
+        except (ValueError, TypeError):
+            return False
+        return isinstance(body, dict) and bool(body.get("code"))
+    return False
+
+
 def _retry_delay(attempt: int, *, fallback: float = TRANSIENT_RETRY_DELAY_SECONDS) -> float:
     if attempt < len(TRANSIENT_RETRY_DELAYS):
         return TRANSIENT_RETRY_DELAYS[attempt]
@@ -292,16 +313,55 @@ class PerchanceBridgeClient:
     ) -> str:
         payload = self._generate_payload(char_name, extra_instruction)
 
-        async def _once() -> str:
+        async def _post_once() -> str:
             gen_res = await self.client.post(
                 f"/v1/chats/{chat_id}/generate", json=payload
             )
             gen_res.raise_for_status()
             return self._extract_reply(gen_res.json())
 
-        # Lock hanya di transaksi terluar; retry hanya mengulang POST /generate.
+        # Lock hanya di transaksi terluar. Server menyimpan pesan assistant
+        # sebelum mengirim respons, jadi timeout/putus koneksi di tengah jalan
+        # TIDAK boleh langsung di-retry: cek dulu balasan yang sudah tersimpan
+        # (baseline diambil di dalam lock agar tidak mendahului generate lain).
         async with self._queue_lock:
-            return await retry_transient(_once)
+            baseline_id = await self._snapshot_last_message_id(chat_id)
+            attempt = 0
+            while True:
+                try:
+                    return await _post_once()
+                except Exception as exc:
+                    if not is_transient_bridge_error(exc):
+                        raise
+                    safe_retry = _is_safe_nonstream_retry(exc)
+                    if not safe_retry:
+                        saved = await self._find_saved_reply_after(
+                            chat_id, baseline_id
+                        )
+                        if saved:
+                            logger.info(
+                                "[GENERATE RECOVERY] chat=%s memakai balasan "
+                                "tersimpan setelah error ambigu: %s",
+                                chat_id,
+                                type(exc).__name__,
+                            )
+                            return saved
+                        # Error ambigu tanpa bukti tersimpan: jangan kirim ulang
+                        # POST /generate karena bisa membuat pesan assistant ganda.
+                        raise
+                    if attempt >= TRANSIENT_MAX_RETRIES:
+                        raise
+                    delay = _retry_delay(attempt)
+                    attempt += 1
+                    logger.warning(
+                        "[GENERATE RETRY] chat=%s percobaan %d/%d jeda %.1fs: %s",
+                        chat_id,
+                        attempt,
+                        TRANSIENT_MAX_RETRIES,
+                        delay,
+                        str(exc)[:200],
+                    )
+                    await asyncio.sleep(delay)
 
     async def _snapshot_last_message_id(self, chat_id: str) -> Optional[str]:
         """ID pesan terakhir sebelum generate, untuk mendeteksi balasan tersimpan."""

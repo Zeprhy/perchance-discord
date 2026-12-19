@@ -91,7 +91,13 @@ def check_health(
     *,
     timeout: float = 2.5,
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Cek endpoint /v1/health; kembalikan (ok, detail, payload)."""
+    """Cek endpoint /v1/health; kembalikan (ok, detail, payload).
+
+    ``ok`` hanya True bila bridge menjawab HTTP 200 dan menyatakan siap
+    (field ``ready`` eksplisit, atau status legacy ok/healthy/degraded).
+    ``verified``/``browser_started`` hanya informasi kesiapan backend dan
+    tidak memblokir readiness service.
+    """
     headers: dict[str, str] = {}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -103,10 +109,28 @@ def check_health(
             if not isinstance(data, dict):
                 data = {}
             backend = data.get("backend", {}) if isinstance(data.get("backend"), dict) else {}
-            started = backend.get("browser_started")
-            verified = backend.get("verified")
+            started = data.get("browser_started", backend.get("browser_started"))
+            verified = data.get("verified", backend.get("verified"))
+            status_text = str(data.get("status") or "").strip().lower()
+            ready_value = data.get("ready")
+            if isinstance(ready_value, bool):
+                ready = ready_value
+            else:
+                ready = status_text in {"", "ok", "ready", "healthy", "degraded"}
+            if status_text in {"error", "failed", "down", "unready", "not_ready"}:
+                ready = False
             if resp.status == 200:
-                return True, f"OK (browser={started}, verified={verified})", data
+                if ready:
+                    detail = f"OK (browser={started}, verified={verified})"
+                    if status_text in {"degraded", "starting", "warming", "recovering"}:
+                        detail += f" [status={status_text}]"
+                    return True, detail, data
+                return (
+                    False,
+                    f"belum siap (status={status_text or 'unknown'}, "
+                    f"browser={started}, verified={verified})",
+                    data,
+                )
             return False, f"HTTP {resp.status}", data
     except urllib.error.HTTPError as exc:
         return False, f"HTTP {exc.code}", {}

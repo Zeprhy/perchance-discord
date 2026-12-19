@@ -18,9 +18,12 @@ from tools.runtime_base import (
     no_window_flags,
 )
 from tools.runtime_models import (
+    STATE_BRIDGE_UNAVAILABLE,
+    STATE_CRASHED,
     STATE_DEGRADED,
     STATE_ERROR,
     STATE_HEALTHY,
+    STATE_RECOVERY,
     STATE_STARTING,
     STATE_STOPPED,
     STATE_UNKNOWN,
@@ -32,6 +35,7 @@ from tools.runtime_models import (
 )
 
 MAX_LOG_LINES = 1500
+MAX_QUEUED_LINES = 5000
 
 
 def _pid_signature(component: str) -> str:
@@ -163,11 +167,15 @@ class NativeRuntime:
             },
         ]
         self.procs: list[subprocess.Popen[str] | None] = [None, None]
-        self.queues: list[queue.Queue[str]] = [queue.Queue(), queue.Queue()]
+        self.queues: list[queue.Queue[str]] = [
+            queue.Queue(maxsize=MAX_QUEUED_LINES),
+            queue.Queue(maxsize=MAX_QUEUED_LINES),
+        ]
         self.log_buffers: list[list[str]] = [[], []]
         self.states: list[str] = [STATE_STOPPED, STATE_STOPPED]
         self.restart_counts: list[int] = [0, 0]
         self.last_restart: list[float] = [0.0, 0.0]
+        self._last_exit_code: list[int | None] = [None, None]
         self._pending_start_at: list[float | None] = [None, None]
         self._exit_handled: list[bool] = [True, True]
         self._events: list[tuple[str, str]] = []
@@ -175,6 +183,8 @@ class NativeRuntime:
         self._stop_event = threading.Event()
         self._allow_auto_restart = False
         self._generation = 0
+        self._startup_cancel: threading.Event | None = None
+        self._startup_thread: threading.Thread | None = None
         self._health_cache: tuple[float, bool, str] = (0.0, False, "belum dicek")
         self._health_ttl = 2.0
 
@@ -474,11 +484,29 @@ class NativeRuntime:
             return any(self._managed_alive(idx) for idx in (0, 1))
         return self._managed_alive(self._idx(component))
 
+    def _put_queue_line(self, idx: int, line: str) -> None:
+        q = self.queues[idx]
+        try:
+            q.put_nowait(line)
+            return
+        except queue.Full:
+            pass
+        # Buang baris tertua agar antrean log tidak tumbuh tanpa batas bila
+        # GUI/monitor tidak sempat menguras log.
+        try:
+            q.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            q.put_nowait(line)
+        except queue.Full:
+            pass
+
     def _reader_thread(self, proc: subprocess.Popen[str], idx: int) -> None:
         try:
             if proc.stdout is not None:
                 for line in proc.stdout:
-                    self.queues[idx].put(line)
+                    self._put_queue_line(idx, line)
         except Exception:
             pass
         finally:
@@ -521,7 +549,7 @@ class NativeRuntime:
             except Exception as exc:
                 self.procs[idx] = None
                 self.states[idx] = STATE_ERROR
-                self.queues[idx].put(f"[ERROR STARTUP] {type(exc).__name__}: {exc}\n")
+                self._put_queue_line(idx, f"[ERROR STARTUP] {type(exc).__name__}: {exc}\n")
                 self._exit_handled[idx] = False
                 events = self._handle_exit(idx, None)
                 self._events.extend(events)
@@ -530,6 +558,7 @@ class NativeRuntime:
             self.procs[idx] = proc
             self._exit_handled[idx] = False
             self._pending_start_at[idx] = None
+            self._last_exit_code[idx] = None
             self.states[idx] = STATE_STARTING
             self._health_cache = (0.0, False, "belum dicek")
             threading.Thread(
@@ -591,17 +620,24 @@ class NativeRuntime:
         if self._exit_handled[idx]:
             return events
         self._exit_handled[idx] = True
+        self._pending_start_at[idx] = None
         self.procs[idx] = None
-        self.states[idx] = STATE_ERROR
+        self._last_exit_code[idx] = code
         self._save_pid_file()
         name = self.configs[idx]["name"]
         events.append(("warning", f"[CMD{idx + 1}] {name} berhenti (exit code={code})"))
-        if self._stop_event.is_set() or not self._allow_auto_restart:
+        if self._stop_event.is_set():
+            self.states[idx] = STATE_STOPPED
+            return events
+        if not self._allow_auto_restart:
+            # code None = proses gagal di-spawn; code lain = crash tanpa recovery.
+            self.states[idx] = STATE_ERROR if code is None else STATE_CRASHED
             return events
         now = time.monotonic()
         if now - self.last_restart[idx] > 300:
             self.restart_counts[idx] = 0
         if self.restart_counts[idx] >= 3:
+            self.states[idx] = STATE_CRASHED
             events.append(
                 ("error", f"[CMD{idx + 1}] batas auto-restart tercapai.")
             )
@@ -610,6 +646,7 @@ class NativeRuntime:
         self.restart_counts[idx] += 1
         self.last_restart[idx] = now
         self._pending_start_at[idx] = now + delay_seconds
+        self.states[idx] = STATE_RECOVERY
         events.append(
             (
                 "info",

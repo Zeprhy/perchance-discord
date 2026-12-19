@@ -161,14 +161,10 @@ class CharacterBot(discord.Client):
         )
 
     async def _kirim_pesan_retry(self, chat_id: str, user_name: str, prompt_text: str) -> None:
-        for attempt in range(2):
-            try:
-                await self.bridge.kirim_pesan(chat_id, user_name, prompt_text)
-                return
-            except (httpx.ConnectError, httpx.ConnectTimeout):
-                if attempt == 1:
-                    raise
-                await asyncio.sleep(2)
+        # POST /messages tidak pernah di-retry otomatis: koneksi putus/timeout
+        # bisa terjadi setelah bridge menyimpan pesan user sehingga retry
+        # membuat pesan dobel. Biarkan pemanggil menampilkan error.
+        await self.bridge.kirim_pesan(chat_id, user_name, prompt_text)
 
     @asynccontextmanager
     async def _shared_turn(self):
@@ -216,13 +212,11 @@ class CharacterBot(discord.Client):
                     code = exc.response.status_code
                 else:
                     code = exc.status_code
-                # Client bridge asli sudah retry 502/503/504/timeout/transport.
-                retry_codes = (
-                    (429,)
-                    if getattr(self.bridge, "handles_transient_retry", False)
-                    else (429, 502, 503)
-                )
-                if code in retry_codes and attempt < 2:
+                # Hanya 429 yang aman di-retry di luar client: bridge menolak
+                # sebelum generate/persist. 502/503/504 dan timeout/transport
+                # ditangani client dengan rekonsiliasi pesan tersimpan agar
+                # POST /generate tidak diulang setelah pesan assistant tersimpan.
+                if code == 429 and attempt < 2:
                     if on_retry is not None:
                         try:
                             await on_retry()
@@ -557,16 +551,59 @@ class CharacterBot(discord.Client):
                     await message.reply(reply_text)
                 except httpx.ReadTimeout:
                     await cleanup_preview()
-                    logger.warning("[TIMEOUT %s] Server terlalu lama merespons.", self.card["name"])
+                    logger.warning(
+                        "[TIMEOUT %s] Server terlalu lama merespons.",
+                        self.card["name"],
+                        extra={
+                            "event": "reply_timeout",
+                            "char_id": getattr(self, "char_id", ""),
+                            "message_id": getattr(message, "id", None),
+                            "error_type": "ReadTimeout",
+                        },
+                    )
                     await message.reply("*(Server terlalu lama merespons. Coba lagi.)*")
                 except (httpx.ConnectError, httpx.ConnectTimeout):
                     await cleanup_preview()
                     logger.warning(
-                        "[CONN ERROR %s] Bridge tidak bisa dihubungi.", self.card["name"]
+                        "[CONN ERROR %s] Bridge tidak bisa dihubungi.",
+                        self.card["name"],
+                        extra={
+                            "event": "bridge_unavailable",
+                            "char_id": getattr(self, "char_id", ""),
+                            "message_id": getattr(message, "id", None),
+                        },
                     )
                     await message.reply(
                         "*(Gagal terhubung ke server perchance-chat-api di port 8000. "
                         "Pastikan servernya aktif.)*"
+                    )
+                except httpx.TimeoutException:
+                    await cleanup_preview()
+                    logger.warning(
+                        "[TIMEOUT %s] Request ke bridge timeout.",
+                        self.card["name"],
+                        extra={
+                            "event": "reply_timeout",
+                            "char_id": getattr(self, "char_id", ""),
+                            "message_id": getattr(message, "id", None),
+                        },
+                    )
+                    await message.reply("*(Koneksi ke bridge timeout. Coba lagi.)*")
+                except httpx.TransportError as exc:
+                    await cleanup_preview()
+                    logger.warning(
+                        "[BRIDGE PUTUS %s] %s",
+                        self.card["name"],
+                        type(exc).__name__,
+                        extra={
+                            "event": "bridge_disconnected",
+                            "char_id": getattr(self, "char_id", ""),
+                            "message_id": getattr(message, "id", None),
+                            "error_type": type(exc).__name__,
+                        },
+                    )
+                    await message.reply(
+                        "*(Koneksi ke bridge terputus saat memproses. Coba lagi.)*"
                     )
                 except Exception as exc:
                     await cleanup_preview()

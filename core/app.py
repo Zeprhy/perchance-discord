@@ -24,6 +24,7 @@ from core.config import (
     ensure_directories,
 )
 from core.group import RPGroupCoordinator
+from core.health import classify_bridge_health
 from core.logging_setup import setup_logging
 from core.session import CharacterSession
 from core.triggers import TriggerRegistry
@@ -34,18 +35,41 @@ logger = logging.getLogger(__name__)
 async def _preflight(bridge: PerchanceBridgeClient) -> None:
     deadline = time.monotonic() + BRIDGE_STARTUP_WAIT_SECONDS
     ready = False
+    last_detail = "belum dicek"
     while time.monotonic() < deadline:
         health = await bridge.health()
-        if health:
-            logger.info("[BRIDGE] siap: %s", health.get("backend", health))
+        info = classify_bridge_health(health)
+        last_detail = info["detail"]
+        if info["reachable"] and info["ready"]:
+            logger.info(
+                "[BRIDGE] siap: %s",
+                health.get("backend", health) if isinstance(health, dict) else health,
+                extra={
+                    "event": "bridge_ready",
+                    "status": info["state"],
+                    "verified": info["verified"],
+                },
+            )
             ready = True
             break
+        if info["reachable"]:
+            logger.warning(
+                "[BRIDGE] terhubung tetapi belum siap: %s",
+                info["detail"],
+                extra={
+                    "event": "bridge_not_ready",
+                    "status": info["state"],
+                    "verified": info["verified"],
+                },
+            )
         await asyncio.sleep(2)
 
     if not ready:
         logger.warning(
-            "[BRIDGE] Belum siap setelah %ss. Bot tetap dimulai; pesan pertama bisa gagal.",
+            "[BRIDGE] Belum siap setelah %ss (%s). Bot tetap dimulai; "
+            "pesan pertama bisa gagal.",
             BRIDGE_STARTUP_WAIT_SECONDS,
+            last_detail,
         )
 
     try:

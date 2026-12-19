@@ -47,14 +47,14 @@ class RecoverSession:
         return "chat_baru"
 
 
-async def test_generate_retry_mengulang_429_dan_503(monkeypatch):
+async def test_generate_retry_mengulang_429_saja(monkeypatch):
     slept = []
 
     async def fake_sleep(seconds):
         slept.append(seconds)
 
     monkeypatch.setattr(bot_module, "asyncio", SimpleNamespace(sleep=fake_sleep))
-    bridge = RetryBridge([_http_error(429), _http_error(503), "halo"])
+    bridge = RetryBridge([_http_error(429), _http_error(429), "halo"])
     bot = _dummy_bot(bridge)
 
     result = await CharacterBot._generate_retry(bot, "chat_1")
@@ -62,6 +62,24 @@ async def test_generate_retry_mengulang_429_dan_503(monkeypatch):
     assert result == "halo"
     assert bridge.generate_calls == 3
     assert slept == [2, 5]
+
+
+async def test_generate_retry_tidak_mengulang_503_karena_bisa_dobel(monkeypatch):
+    slept = []
+
+    async def fake_sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr(bot_module, "asyncio", SimpleNamespace(sleep=fake_sleep))
+    bridge = RetryBridge([_http_error(503), "tidak boleh dipakai"])
+    bot = _dummy_bot(bridge)
+
+    with pytest.raises(httpx.HTTPStatusError) as exc_info:
+        await CharacterBot._generate_retry(bot, "chat_1")
+
+    assert exc_info.value.response.status_code == 503
+    assert bridge.generate_calls == 1
+    assert slept == []
 
 
 async def test_generate_retry_tidak_mengulang_400(monkeypatch):
@@ -82,7 +100,7 @@ async def test_generate_retry_tidak_mengulang_400(monkeypatch):
     assert slept == []
 
 
-async def test_kirim_pesan_retry_mengulang_connect_error(monkeypatch):
+async def test_kirim_pesan_retry_tidak_mengulang_connect_error(monkeypatch):
     slept = []
 
     async def fake_sleep(seconds):
@@ -96,16 +114,16 @@ async def test_kirim_pesan_retry_mengulang_connect_error(monkeypatch):
 
         async def kirim_pesan(self, chat_id, user_name, prompt_text):
             self.calls += 1
-            if self.calls == 1:
-                raise httpx.ConnectError("putus")
+            raise httpx.ConnectError("putus")
 
     bridge = ConnectBridge()
     bot = _dummy_bot(bridge)
 
-    await CharacterBot._kirim_pesan_retry(bot, "chat_1", "Ayu", "halo")
+    with pytest.raises(httpx.ConnectError):
+        await CharacterBot._kirim_pesan_retry(bot, "chat_1", "Ayu", "halo")
 
-    assert bridge.calls == 2
-    assert slept == [2]
+    assert bridge.calls == 1
+    assert slept == []
 
 
 async def test_kirim_dan_generate_404_recover_dan_kirim_ulang():

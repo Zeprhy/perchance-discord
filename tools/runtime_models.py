@@ -15,6 +15,9 @@ STATE_HEALTHY = "healthy"
 STATE_DEGRADED = "degraded"
 STATE_ERROR = "error"
 STATE_UNKNOWN = "unknown"
+STATE_CRASHED = "crashed"
+STATE_RECOVERY = "recovery"
+STATE_BRIDGE_UNAVAILABLE = "bridge_unavailable"
 
 
 @dataclass
