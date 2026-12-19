@@ -1,0 +1,17 @@
+# Trigger Nama Karakter — Template
+# Salin file ini menjadi Trigger.txt dan sesuaikan dengan karakter Anda.
+# File Trigger.txt TIDAK di-commit ke git (lihat .gitignore).
+#
+# Format:
+# nama_karakter = panggil1, panggil2, panggil3
+# - nama_karakter: cocokkan dengan nama file .png (tanpa ekstensi) ATAU nama asli di kartu karakter
+# - panggilan: nama panggilan yang user/karakter lain gunakan untuk memicu reaksi
+#
+# Khusus: gunakan "*" sebagai key untuk trigger global (berlaku semua karakter)
+
+# Contoh:
+# Yumenoki Seika = seika, mbak seika, kak seika, seika-san
+# Rena Oomiya = rena, mbak rena, kak rena, rena-san
+#
+# Global (contoh):
+# * = halo semua, kumpul, semuanya

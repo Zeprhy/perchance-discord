@@ -1,0 +1,10 @@
+# User Persona — Template
+# Salin file ini menjadi UserPersona.txt dan sesuaikan.
+# File UserPersona.txt TIDAK di-commit ke git (lihat .gitignore).
+#
+# Format:
+# Name: <nama user>
+# Description: <deskripsi singkat user, dipakai untuk konteks RP>
+
+Name: User
+Description: Seorang kenalan santai yang ramah, suka mengobrol santai, dan sering mampir ke tempat nongkrong.
