@@ -5,8 +5,11 @@ import time
 from pathlib import Path
 
 from tools.runtime_models import (
+    STATE_BRIDGE_UNAVAILABLE,
+    STATE_CRASHED,
     STATE_ERROR,
     STATE_HEALTHY,
+    STATE_RECOVERY,
     STATE_STARTING,
     STATE_STOPPED,
 )
@@ -151,7 +154,8 @@ def test_exit_memicu_auto_restart_dan_batas_tiga(tmp_path):
     rt.procs[0] = proc
     rt._exit_handled[0] = False
     events = rt.poll()
-    assert rt.states[0] == STATE_ERROR
+    # Crash dengan auto-restart aktif masuk state recovery (bukan error).
+    assert rt.states[0] == STATE_RECOVERY
     assert rt.procs[0] is None
     assert rt.restart_counts[0] == 1
     assert rt._pending_start_at[0] is not None
@@ -165,6 +169,52 @@ def test_exit_memicu_auto_restart_dan_batas_tiga(tmp_path):
     events2 = rt.poll()
     assert any("batas auto-restart" in msg for _lvl, msg in events2)
     assert rt._pending_start_at[0] is None
+    # Batas restart tercapai -> crash permanen, bukan error spawn.
+    assert rt.states[0] == STATE_CRASHED
+
+
+def test_crash_tanpa_auto_restart_masuk_state_crashed(tmp_path):
+    rt = make_runtime(tmp_path)
+    rt._allow_auto_restart = False
+    rt.procs[0] = FakeProc(pid=61, returncode=1)
+    rt._exit_handled[0] = False
+    events = rt.poll()
+    assert rt.states[0] == STATE_CRASHED
+    assert rt._pending_start_at[0] is None
+    assert not any("auto-restart" in msg for _lvl, msg in events)
+
+
+def test_log_queue_dibatasi_dan_buang_baris_terlama(tmp_path):
+    rt = make_runtime(tmp_path)
+    small = queue.Queue(maxsize=2)
+    rt.queues[0] = small
+    for line in ("satu\n", "dua\n", "tiga\n", "empat\n"):
+        rt._put_queue_line(0, line)
+    drained = rt.drain_lines()
+    assert drained[0] == ["tiga\n", "empat\n"]
+    assert small.qsize() == 0
+
+
+def test_status_overall_recovery_crashed_dan_bridge_unavailable(tmp_path):
+    rt = make_runtime(
+        tmp_path,
+        health_checker=lambda url, token, timeout: (False, "bridge tidak berjalan", {}),
+    )
+
+    # Bridge recovery (auto-restart terjadwal) + bot sehat -> starting.
+    rt.states = [STATE_RECOVERY, STATE_HEALTHY]
+    rt.procs = [None, FakeProc(pid=3)]
+    rt._exit_handled = [True, False]
+    assert rt.status().overall == STATE_STARTING
+
+    # Bot online tetapi bridge crash -> bridge_unavailable (bukan sekadar error).
+    rt.states = [STATE_CRASHED, STATE_HEALTHY]
+    assert rt.status().overall == STATE_BRIDGE_UNAVAILABLE
+
+    # Bridge crash + bot berhenti -> error.
+    rt.states = [STATE_CRASHED, STATE_STOPPED]
+    rt.procs = [None, None]
+    assert rt.status().overall == STATE_ERROR
 
 
 def test_poll_menjalankan_restart_tertunda(tmp_path, monkeypatch):

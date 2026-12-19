@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ctypes
-import json
 import logging
 import os
 import shutil
@@ -10,7 +9,6 @@ import threading
 import time
 import tkinter as tk
 import traceback
-import urllib.error
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -40,11 +38,15 @@ from tools.monitor_theme import (  # noqa: E402
     make_button,
     make_card,
 )
+from tools.runtime_base import check_health  # noqa: E402
 from tools.runtime_manager import RuntimeManager  # noqa: E402
 from tools.runtime_models import (  # noqa: E402
+    STATE_BRIDGE_UNAVAILABLE,
+    STATE_CRASHED,
     STATE_DEGRADED,
     STATE_ERROR,
     STATE_HEALTHY,
+    STATE_RECOVERY,
     STATE_STARTING,
     STATE_STOPPED,
     STATE_UNKNOWN,
@@ -84,6 +86,10 @@ STATE_COLORS = {
     STATE_DEGRADED: PALETTE["warning"],
     STATE_ERROR: PALETTE["danger"],
     STATE_UNKNOWN: PALETTE["muted"],
+    # State hasil Batch B (Phase 5): crash vs recovery vs bridge putus.
+    STATE_CRASHED: PALETTE["danger"],
+    STATE_RECOVERY: PALETTE["warning"],
+    STATE_BRIDGE_UNAVAILABLE: PALETTE["danger"],
 }
 
 STATE_LABELS = {
@@ -96,6 +102,9 @@ STATE_LABELS = {
     STATE_DEGRADED: "sebagian",
     STATE_ERROR: "bermasalah",
     STATE_UNKNOWN: "tidak diketahui",
+    STATE_CRASHED: "crash",
+    STATE_RECOVERY: "pulih otomatis",
+    STATE_BRIDGE_UNAVAILABLE: "bridge putus",
 }
 
 DIALOGUE_PREVIEWS = {
@@ -234,6 +243,10 @@ class BotMonitorGUI:
         self._flush_job: Optional[str] = None
         self._status_job: Optional[str] = None
         self._roleplay_status_job: Optional[str] = None
+        # Guard agar worker background tidak menumpuk bila operasi lambat.
+        self._status_worker_running = False
+        self._health_check_running = False
+        self._shutdown_thread: Optional[threading.Thread] = None
 
         self.dialogue_length_var = tk.StringVar(value=get_dialogue_length())
         self.dialogue_preview_var = tk.StringVar(value="")
@@ -874,19 +887,20 @@ class BotMonitorGUI:
 
     # ------------------------------------------------------------------ status
 
-    def _apply_runtime_status(self) -> None:
-        try:
-            status = self.manager.status()
-        except Exception as exc:
-            self.logger.warning("[STATUS] gagal membaca status runtime: %s", exc)
-            return
+    def _apply_runtime_status(self, status) -> None:
+        """Terapkan hasil status runtime ke widget Tk (dipanggil di main thread)."""
         components = status.components[:2]
         bridge_healthy = False
+        bridge_state = STATE_UNKNOWN
+        bot_state = STATE_UNKNOWN
         for idx, comp in enumerate(components):
             state = comp.state if comp.state in STATE_LABELS else STATE_UNKNOWN
             label = comp.label or CMD_CONFIGS[idx]["status_key"]
             if comp.name == "bridge":
                 bridge_healthy = state == STATE_HEALTHY
+                bridge_state = state
+            else:
+                bot_state = state
             self.status_vars[idx].set(
                 f"● {label} : {STATE_LABELS.get(state, state)}"
             )
@@ -900,6 +914,9 @@ class BotMonitorGUI:
             self._bridge_was_healthy = False
 
         detail = status.health_detail or ("OK" if status.health_ok else "FAIL")
+        if bridge_state == STATE_CRASHED and bot_state == STATE_HEALTHY:
+            # Bot masih online tetapi bridge crash: tampilkan eksplisit.
+            detail += " (bridge crash, bot masih online)"
         self.health_var.set(f"Health : {detail}")
         if status.health_ok:
             self.health_label.config(fg=PALETTE["success"])
@@ -910,19 +927,51 @@ class BotMonitorGUI:
         else:
             self.health_label.config(fg=PALETTE["danger"])
 
+    def _refresh_runtime_status_async(self) -> None:
+        """Baca poll/status runtime di worker thread agar Tk main thread tidak
+        terblokir (health check bisa makan 2.5s; orphan check memanggil
+        PowerShell). Hasil diterapkan lewat ``root.after``."""
+        if self._closing or self._status_worker_running:
+            return
+        self._status_worker_running = True
+
+        def worker() -> None:
+            try:
+                try:
+                    self.manager.poll()
+                    for level, message in self.manager.drain_events():
+                        log_fn = getattr(self.logger, level, self.logger.info)
+                        log_fn("%s", message)
+                except Exception as exc:
+                    self.logger.warning("[RUNTIME] poll error: %s", exc)
+                status = None
+                if not self._operation_running and not self.manager.is_busy():
+                    try:
+                        status = self.manager.status()
+                    except Exception as exc:
+                        self.logger.warning(
+                            "[STATUS] gagal membaca status runtime: %s", exc
+                        )
+            except Exception as exc:  # pragma: no cover - defensive
+                self.logger.warning("[STATUS] worker error: %s", exc)
+                status = None
+
+            def done() -> None:
+                self._status_worker_running = False
+                if not self._closing and status is not None:
+                    self._apply_runtime_status(status)
+
+            try:
+                self.root.after(0, done)
+            except Exception:  # pragma: no cover - mainloop sudah keluar
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def update_statuses(self) -> None:
         if self._closing:
             return
-        try:
-            self.manager.poll()
-            for level, message in self.manager.drain_events():
-                log_fn = getattr(self.logger, level, self.logger.info)
-                log_fn("%s", message)
-        except Exception as exc:
-            self.logger.warning("[RUNTIME] poll error: %s", exc)
-
-        if not self._operation_running and not self.manager.is_busy():
-            self._apply_runtime_status()
+        self._refresh_runtime_status_async()
         self._refresh_runtime_active_label()
         self._status_job = self.root.after(250, self.update_statuses)
 
@@ -1054,29 +1103,36 @@ class BotMonitorGUI:
     # ------------------------------------------------------------------ health
 
     def check_server_health(self) -> None:
+        if self._closing or self._health_check_running:
+            # Cek sebelumnya masih berjalan; jangan spawn worker baru.
+            return
+        self._health_check_running = True
         self.health_var.set("Health : mengecek...")
         self.health_label.config(fg=STATE_COLORS["processed"])
         threading.Thread(target=self._health_worker, daemon=True).start()
 
     def _health_worker(self) -> None:
-        try:
-            with urllib.request.urlopen(build_health_request(), timeout=2.5) as resp:
-                body = resp.read().decode("utf-8", errors="replace")
-                data = json.loads(body) if body else {}
-                backend = data.get("backend", {}) if isinstance(data, dict) else {}
-                started = backend.get("browser_started")
-                verified = backend.get("verified")
-                msg = f"Health : OK (browser={started}, verified={verified})"
-                color = STATE_COLORS["connected"]
-        except urllib.error.HTTPError as exc:
-            msg = f"Health : HTTP {exc.code}"
-            color = STATE_COLORS["disconnect"]
-        except Exception as exc:
-            msg = f"Health : FAIL ({type(exc).__name__})"
+        ok, detail, _data = check_health(HEALTH_URL, PERCHANCE_BEARER_TOKEN, timeout=2.5)
+        msg = f"Health : {detail}"
+        if ok:
+            color = STATE_COLORS["connected"]
+        elif detail.lower().startswith("belum siap"):
+            # Bridge menjawab tetapi belum siap (mis. ready=False).
+            color = STATE_COLORS["processed"]
+        else:
             color = STATE_COLORS["disconnect"]
 
+        def done() -> None:
+            self._health_check_running = False
+            self._apply_health_result(msg, color)
+
         if not self._closing:
-            self.root.after(0, lambda m=msg, c=color: self._apply_health_result(m, c))
+            try:
+                self.root.after(0, done)
+            except Exception:  # pragma: no cover - mainloop sudah keluar
+                pass
+        else:
+            self._health_check_running = False
 
     def _apply_health_result(self, msg: str, color: str) -> None:
         if self._closing:
@@ -1107,41 +1163,56 @@ class BotMonitorGUI:
             self.status_vars[idx].set(f"● {key} : {STATE_LABELS['disconnect']}")
             self.status_labels[idx].config(fg=STATE_COLORS["disconnect"])
 
-        if self._operation_running:
-            self.logger.warning(
-                "[SHUTDOWN] operasi runtime GUI masih berjalan; runtime tidak dihentikan otomatis."
-            )
-        else:
-            try:
-                result = self.manager.stop_all(wait_timeout=2.0)
-                if result.ok:
-                    self.logger.info("[SHUTDOWN] %s", result.message)
-                else:
-                    self.logger.warning("[SHUTDOWN] %s", result.message)
-            except Exception as exc:
-                self.logger.warning("[SHUTDOWN] gagal stop runtime: %s", exc)
+        # stop_all bisa memblokir (taskkill + poll port); jalankan di worker
+        # agar jendela GUI tetap responsif sampai proses selesai.
+        def worker() -> None:
+            if self._operation_running:
+                self.logger.warning(
+                    "[SHUTDOWN] operasi runtime GUI masih berjalan; runtime tidak dihentikan otomatis."
+                )
+            else:
+                try:
+                    result = self.manager.stop_all(wait_timeout=2.0)
+                    if result.ok:
+                        self.logger.info("[SHUTDOWN] %s", result.message)
+                    else:
+                        self.logger.warning("[SHUTDOWN] %s", result.message)
+                except Exception as exc:
+                    self.logger.warning("[SHUTDOWN] gagal stop runtime: %s", exc)
+            self._finish_shutdown()
 
-        for win in list(self.log_windows.values()):
+        self._shutdown_thread = threading.Thread(target=worker, daemon=True)
+        self._shutdown_thread.start()
+
+    def _finish_shutdown(self) -> None:
+        def finish() -> None:
+            for win in list(self.log_windows.values()):
+                try:
+                    if win is not None and win.winfo_exists():
+                        win.destroy()
+                except Exception:
+                    pass
+            self.log_windows.clear()
+            self.log_texts.clear()
+
+            for handler in list(self.logger.handlers):
+                try:
+                    handler.flush()
+                    handler.close()
+                except Exception:
+                    pass
+                self.logger.removeHandler(handler)
+
             try:
-                if win is not None and win.winfo_exists():
-                    win.destroy()
+                self.root.destroy()
             except Exception:
                 pass
-        self.log_windows.clear()
-        self.log_texts.clear()
-
-        for handler in list(self.logger.handlers):
-            try:
-                handler.flush()
-                handler.close()
-            except Exception:
-                pass
-            self.logger.removeHandler(handler)
 
         try:
-            self.root.destroy()
+            self.root.after(0, finish)
         except Exception:
-            pass
+            # Mainloop sudah keluar; selesaikan cleanup langsung.
+            finish()
 
 
 def main() -> None:

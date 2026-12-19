@@ -2,6 +2,7 @@ import base64
 import json
 
 import httpx
+import pytest
 
 from core.bridge_client import PerchanceBridgeClient
 from core.config import CHAT_SETTINGS, MAX_MEMORY_CHARS
@@ -248,3 +249,193 @@ async def test_ambil_chat_dan_daftar_pesan():
 
     assert chat == {"id": "chat_1", "title": "Discord-Seika"}
     assert messages == [{"id": "m1", "role": "assistant", "content": "hai"}]
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: retry aman vs rekonsiliasi balasan tersimpan (anti pesan dobel)
+# ---------------------------------------------------------------------------
+
+
+def test_is_safe_nonstream_retry_matriks():
+    from core.bridge_client import _is_safe_nonstream_retry
+
+    def _http_error(status: int, json_body=None, text: str = "") -> httpx.HTTPStatusError:
+        request = httpx.Request("POST", "http://bridge.test/x")
+        if json_body is not None:
+            response = httpx.Response(status, request=request, json=json_body)
+        else:
+            response = httpx.Response(status, request=request, text=text)
+        return httpx.HTTPStatusError("err", request=request, response=response)
+
+    # Connect gagal sebelum request terkirim -> aman.
+    assert _is_safe_nonstream_retry(httpx.ConnectError("down")) is True
+    assert _is_safe_nonstream_retry(httpx.ConnectTimeout("down")) is True
+    # Error bridge bercoded (terjadi sebelum persistensi) -> aman.
+    assert (
+        _is_safe_nonstream_retry(
+            _http_error(502, json_body={"detail": "x", "code": "fetch_failure"})
+        )
+        is True
+    )
+    assert (
+        _is_safe_nonstream_retry(
+            _http_error(429, json_body={"detail": "sibuk", "code": "too_many_requests"})
+        )
+        is True
+    )
+    # 502/503 dari proxy tanpa code -> ambigu, tidak aman.
+    assert _is_safe_nonstream_retry(_http_error(502, text="Bad Gateway")) is False
+    assert _is_safe_nonstream_retry(_http_error(503, text="Service Unavailable")) is False
+    # Body bukan JSON -> tidak aman.
+    assert _is_safe_nonstream_retry(_http_error(502, text="{broken")) is False
+    # Timeout/putus di tengah request -> ambigu, tidak aman.
+    assert _is_safe_nonstream_retry(httpx.ReadTimeout("slow")) is False
+    assert _is_safe_nonstream_retry(httpx.RemoteProtocolError("reset")) is False
+
+
+async def test_generate_balasan_rekonsiliasi_setelah_502_ambigu(monkeypatch):
+    """502 tanpa code bisa terjadi SETELAH bridge menyimpan balasan; client
+    harus memakai balasan tersimpan dan tidak mengirim POST /generate kedua."""
+    import core.bridge_client as bridge_client
+
+    monkeypatch.setattr(bridge_client, "TRANSIENT_RETRY_DELAYS", (0.0, 0.0, 0.0))
+    state = {"generate_calls": 0, "saved": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/generate"):
+            state["generate_calls"] += 1
+            state["saved"] = True  # server sempat persist sebelum proxy memutus
+            return httpx.Response(502, text="Bad Gateway")
+        if state["saved"]:
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": "m1", "role": "user", "content": "halo"},
+                    {"id": "m2", "role": "assistant", "content": "balasan tersimpan"},
+                ],
+            )
+        return httpx.Response(
+            200, json=[{"id": "m1", "role": "user", "content": "halo"}]
+        )
+
+    client = _make_client(handler)
+    try:
+        reply = await client.generate_balasan("chat_1", "Seika")
+    finally:
+        await client.tutup()
+
+    assert reply == "balasan tersimpan"
+    assert state["generate_calls"] == 1
+
+
+async def test_generate_balasan_502_ambigu_tanpa_balasan_tersimpan_tidak_diretry(monkeypatch):
+    import core.bridge_client as bridge_client
+
+    monkeypatch.setattr(bridge_client, "TRANSIENT_RETRY_DELAYS", (0.0, 0.0, 0.0))
+    state = {"generate_calls": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/generate"):
+            state["generate_calls"] += 1
+            return httpx.Response(502, text="Bad Gateway")
+        return httpx.Response(
+            200, json=[{"id": "m1", "role": "user", "content": "halo"}]
+        )
+
+    client = _make_client(handler)
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            await client.generate_balasan("chat_1", "Seika")
+    finally:
+        await client.tutup()
+
+    assert state["generate_calls"] == 1
+
+
+async def test_generate_balasan_error_bercoded_diretry(monkeypatch):
+    import core.bridge_client as bridge_client
+
+    monkeypatch.setattr(bridge_client, "TRANSIENT_RETRY_DELAYS", (0.0, 0.0, 0.0))
+    state = {"generate_calls": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/generate"):
+            state["generate_calls"] += 1
+            if state["generate_calls"] == 1:
+                # Error bridge bercoded: pasti terjadi sebelum pesan disimpan.
+                return httpx.Response(
+                    502,
+                    json={
+                        "detail": "Perchance generation error: fetch_failure",
+                        "code": "fetch_failure",
+                    },
+                )
+            return httpx.Response(
+                200, json={"messages": [{"content": "balasan kedua"}]}
+            )
+        return httpx.Response(
+            200, json=[{"id": "m1", "role": "user", "content": "halo"}]
+        )
+
+    client = _make_client(handler)
+    try:
+        reply = await client.generate_balasan("chat_1", "Seika")
+    finally:
+        await client.tutup()
+
+    assert reply == "balasan kedua"
+    assert state["generate_calls"] == 2
+
+
+async def test_generate_balasan_connect_error_diretry(monkeypatch):
+    import core.bridge_client as bridge_client
+
+    monkeypatch.setattr(bridge_client, "TRANSIENT_RETRY_DELAYS", (0.0, 0.0, 0.0))
+    state = {"generate_calls": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/generate"):
+            state["generate_calls"] += 1
+            if state["generate_calls"] == 1:
+                raise httpx.ConnectError("bridge belum naik")
+            return httpx.Response(
+                200, json={"messages": [{"content": "balasan ulang"}]}
+            )
+        return httpx.Response(
+            200, json=[{"id": "m1", "role": "user", "content": "halo"}]
+        )
+
+    client = _make_client(handler)
+    try:
+        reply = await client.generate_balasan("chat_1", "Seika")
+    finally:
+        await client.tutup()
+
+    assert reply == "balasan ulang"
+    assert state["generate_calls"] == 2
+
+
+async def test_generate_balasan_read_timeout_tidak_diretry(monkeypatch):
+    """Timeout di tengah request ambigu (server bisa saja sudah menyimpan);
+    tidak boleh ada POST /generate kedua."""
+    import core.bridge_client as bridge_client
+
+    monkeypatch.setattr(bridge_client, "TRANSIENT_RETRY_DELAYS", (0.0, 0.0, 0.0))
+    state = {"generate_calls": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/generate"):
+            state["generate_calls"] += 1
+            raise httpx.ReadTimeout("terlalu lama")
+        return httpx.Response(
+            200, json=[{"id": "m1", "role": "user", "content": "halo"}]
+        )
+
+    client = _make_client(handler)
+    try:
+        with pytest.raises(httpx.ReadTimeout):
+            await client.generate_balasan("chat_1", "Seika")
+    finally:
+        await client.tutup()
+
+    assert state["generate_calls"] == 1

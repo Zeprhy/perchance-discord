@@ -904,10 +904,14 @@ class NativeRuntime:
         health_ok, health_detail = self._health_status()
         if states == [STATE_HEALTHY, STATE_HEALTHY]:
             overall = STATE_HEALTHY
-        elif STATE_STARTING in states:
+        elif STATE_STARTING in states or STATE_RECOVERY in states:
+            # recovery = auto-restart terjadwal; statusnya menyerupai starting.
             overall = STATE_STARTING
-        elif any(s in (STATE_HEALTHY, STATE_ERROR) for s in states) and all(
-            s in (STATE_HEALTHY, STATE_ERROR, STATE_STOPPED) for s in states
+        elif states[0] in (STATE_CRASHED, STATE_ERROR) and states[1] == STATE_HEALTHY:
+            # Bot Discord online tetapi bridge mati/crash.
+            overall = STATE_BRIDGE_UNAVAILABLE
+        elif any(s in (STATE_HEALTHY, STATE_ERROR, STATE_CRASHED) for s in states) and all(
+            s in (STATE_HEALTHY, STATE_ERROR, STATE_CRASHED, STATE_STOPPED) for s in states
         ):
             overall = STATE_DEGRADED if any(s == STATE_HEALTHY for s in states) else STATE_ERROR
         elif any(s == STATE_DEGRADED for s in states):
@@ -916,7 +920,7 @@ class NativeRuntime:
             overall = STATE_STOPPED
         else:
             overall = STATE_UNKNOWN
-        if health_ok and overall in (STATE_DEGRADED, STATE_ERROR):
+        if health_ok and overall in (STATE_DEGRADED, STATE_ERROR, STATE_BRIDGE_UNAVAILABLE):
             overall = STATE_DEGRADED
         return RuntimeStatus(
             kind=self.kind,
