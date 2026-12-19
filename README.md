@@ -1,9 +1,34 @@
 # Perchance Discord RP Bot
 
+> **Proyek Pribadi — All Rights Reserved**  
+> Lisensi: [`LICENSE`](LICENSE) · Keamanan: [`SECURITY.md`](SECURITY.md) · Kontribusi: [`CONTRIBUTING.md`](CONTRIBUTING.md)  
+> **Tidak menerima PR/Issue publik.** Dokumentasi ini untuk referensi pemilik & deployment sendiri.
+
 Bot roleplay Discord multi-karakter yang terhubung ke server lokal `perchance-chat-api`
 (folder `bridge/`). Setiap file karakter `.png` di `characters/` dijalankan sebagai
 akun bot Discord sendiri, dengan sesi, lorebook, memori, dan persona yang tersinkron
 ke bridge.
+
+## Quick Start (Ringkas)
+
+```bash
+# 1. Clone & setup environment
+git clone <repo-url>
+cd perchance-discord-rp
+cp .env.example .env          # isi token Discord & bridge
+setup_env.bat                 # install requirements, buat folder runtime
+
+# 2. Siapkan bridge & karakter (manual, tidak di-repo)
+#    - bridge/  → server perchance-chat-api + bridge/.env
+#    - characters/  → file .png & .token per bot
+
+# 3. Jalankan
+start_rp.bat                  # atau: python bot_monitor.py
+```
+
+> **Catatan**: `bridge/`, `characters/`, `history/`, `logs/`, `.env` **tidak di-commit** (lihat `.gitignore`). Setiap deployment harus menyiapkan sendiri.
+
+---
 
 ## Struktur Proyek
 

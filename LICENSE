@@ -1,0 +1,30 @@
+Perchance Discord RP Bot — All Rights Reserved
+
+Copyright (c) 2024-2026 Zeprhy
+
+This software is the proprietary property of Zeprhy. All rights reserved.
+
+Redistribution, modification, reproduction, or use of this software in whole or in part,
+in source or binary form, is strictly prohibited without prior written permission
+from the copyright holder.
+
+This includes, but is not limited to:
+- Copying, distributing, or sublicensing the code
+- Creating derivative works
+- Using the code for commercial purposes
+- Publishing or sharing the source code publicly
+
+The only permitted use is personal, private operation of the bot by the copyright holder
+on their own infrastructure.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---
+
+Third-party dependencies (discord.py, httpx, Pillow, fastapi, etc.) remain under their
+respective licenses. This license applies only to the original code in this repository.
