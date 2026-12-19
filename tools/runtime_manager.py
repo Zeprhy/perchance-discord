@@ -90,20 +90,33 @@ class RuntimeManager:
     def current_mode(self) -> str:
         return normalize_runtime_mode(self._mode_getter())
 
+    def selected_mode(self) -> str:
+        """Mode yang tersimpan/terpilih di settings (bukan status runtime berjalan)."""
+        return self.current_mode()
+
     def save_mode(self, kind: str) -> str:
         return self._mode_setter(normalize_runtime_mode(kind))
 
     def is_busy(self) -> bool:
         return self._op_lock.locked()
 
-    def last_active_kind(self) -> str | None:
+    def active_runtime_kind(self) -> str | None:
+        """Runtime yang terakhir terdeteksi/diketahui aktif (bukan mode tersimpan)."""
         return self._last_active_kind
+
+    def last_active_kind(self) -> str | None:
+        return self.active_runtime_kind()
 
     def display_kind(self) -> str:
         return self._last_active_kind or self.current_mode()
 
     def _runtime(self, kind: str):
         return self.native if kind == RUNTIME_NATIVE else self.docker
+
+    def _is_runtime_running(self, kind: str) -> bool:
+        if kind == RUNTIME_NATIVE:
+            return bool(self.native.detect_state()[0])
+        return bool(self.docker.detect_state()[1])
 
     # ------------------------------------------------------------------ detection
 
@@ -226,10 +239,19 @@ class RuntimeManager:
                 )
             if already_running:
                 self._last_active_kind = target
-                self.save_mode(target)
+                try:
+                    saved = self.save_mode(target)
+                except Exception as exc:
+                    return CommandResult.failure(
+                        f"Runtime {self._runtime(target).label} sudah berjalan, "
+                        f"tetapi mode gagal disimpan: {exc}",
+                        already_running=True,
+                        mode_saved=False,
+                    )
                 return CommandResult.success(
                     f"Runtime {self._runtime(target).label} sudah berjalan",
                     already_running=True,
+                    mode=saved,
                 )
             preflight = self._preflight_with_detection(target, detection)
             if not preflight.ok:
@@ -239,11 +261,39 @@ class RuntimeManager:
             result = runtime.start()
             if result.ok:
                 self._last_active_kind = target
-                self.save_mode(target)
+                try:
+                    saved = self.save_mode(target)
+                except Exception as exc:
+                    return CommandResult.failure(
+                        f"{runtime.label} berjalan, tetapi mode gagal disimpan: {exc}",
+                        running=True,
+                        mode_saved=False,
+                        **result.data,
+                    )
+                return CommandResult(
+                    ok=True,
+                    message=result.message,
+                    data={**result.data, "mode": saved},
+                )
             return result
 
-    def stop_runtime(self, kind: str | None = None) -> CommandResult:
-        with self._op_lock:
+    def _acquire_op_lock(self, wait_timeout: float | None) -> bool:
+        if wait_timeout is None:
+            return self._op_lock.acquire()
+        try:
+            timeout = max(0.0, float(wait_timeout))
+        except (TypeError, ValueError):
+            timeout = 0.0
+        return self._op_lock.acquire(timeout=timeout)
+
+    def stop_runtime(
+        self, kind: str | None = None, *, wait_timeout: float | None = None
+    ) -> CommandResult:
+        if not self._acquire_op_lock(wait_timeout):
+            return CommandResult.failure(
+                "Operasi runtime masih berjalan; runtime belum dihentikan."
+            )
+        try:
             detection = self._detect_unlocked()
             if kind is None:
                 targets: list[str] = []
@@ -274,9 +324,25 @@ class RuntimeManager:
             if kind is None or self._last_active_kind in targets:
                 self._last_active_kind = None
             return CommandResult.success("; ".join(messages) or "Runtime dihentikan")
+        finally:
+            self._op_lock.release()
 
-    def stop_all(self) -> CommandResult:
-        return self.stop_runtime(None)
+    def stop_all(self, *, wait_timeout: float | None = None) -> CommandResult:
+        return self.stop_runtime(None, wait_timeout=wait_timeout)
+
+    def _wait_for_safe_start(self) -> tuple[bool, DetectionReport]:
+        deadline = time.monotonic() + max(self._stop_verify_timeout, 0.0)
+        while True:
+            report = self._detect_unlocked()
+            if (
+                not report.native_running
+                and not report.docker_running
+                and not report.conflicts
+            ):
+                return True, report
+            if time.monotonic() >= deadline:
+                return False, report
+            time.sleep(self._stop_poll_interval)
 
     def apply_and_restart(self, kind: str | None = None) -> CommandResult:
         target = normalize_runtime_mode(kind or self.current_mode())
@@ -317,6 +383,18 @@ class RuntimeManager:
                     + " Runtime target tidak dijalankan."
                 )
 
+            safe, report = self._wait_for_safe_start()
+            if not safe:
+                if report.native_running or report.docker_running:
+                    detail = "runtime lama masih terdeteksi berjalan"
+                else:
+                    detail = "; ".join(report.conflicts) or "kondisi runtime belum aman"
+                return CommandResult.failure(
+                    "Runtime lama sudah dihentikan, tetapi kondisi belum aman: "
+                    + detail
+                    + ". Runtime target tidak dijalankan."
+                )
+
             runtime = self._runtime(target)
             start_result = runtime.start()
             if not start_result.ok:
@@ -324,9 +402,18 @@ class RuntimeManager:
                 return CommandResult.failure(
                     f"Gagal memulai {runtime.label}: {start_result.message}.{rollback_msg}",
                     rollback=bool(previous_kind and previous_kind != target),
+                    **start_result.data,
                 )
-            saved_mode = self.save_mode(target)
             self._last_active_kind = target
+            try:
+                saved_mode = self.save_mode(target)
+            except Exception as exc:
+                return CommandResult.failure(
+                    f"{runtime.label} berjalan, tetapi mode gagal disimpan: {exc}",
+                    running=True,
+                    mode_saved=False,
+                    **start_result.data,
+                )
             return CommandResult.success(
                 f"{runtime.label}: {start_result.message}",
                 mode=saved_mode,
@@ -334,7 +421,14 @@ class RuntimeManager:
             )
 
     def _rollback_start(self, previous_kind: str | None, target: str) -> str:
+        if target != previous_kind and self._is_runtime_running(target):
+            self._last_active_kind = target
+            target_label = self._runtime(target).label
+            return f" Rollback dibatalkan: {target_label} masih berjalan."
         if not previous_kind or previous_kind == target:
+            self._last_active_kind = (
+                target if self._is_runtime_running(target) else None
+            )
             return ""
         prev_runtime = self._runtime(previous_kind)
         result = prev_runtime.start()
@@ -347,13 +441,8 @@ class RuntimeManager:
     def _wait_until_stopped(self, kind: str) -> bool:
         deadline = time.monotonic() + self._stop_verify_timeout
         while True:
-            if kind == RUNTIME_NATIVE:
-                if not self.native.is_running():
-                    return True
-            else:
-                status = self.docker.status()
-                if not any(c.state in _RUNNING_STATES for c in status.components):
-                    return True
+            if not self._is_runtime_running(kind):
+                return True
             if time.monotonic() >= deadline:
                 return False
             time.sleep(self._stop_poll_interval)

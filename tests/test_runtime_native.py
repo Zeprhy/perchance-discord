@@ -261,13 +261,13 @@ def test_stale_pid_dibersihkan_dan_deteksi_orphan(tmp_path, monkeypatch):
     rt._write_pid_file({"bridge": 999999, "bot": 12345})
     alive = {12345: True}
     monkeypatch.setattr("tools.runtime_native.is_pid_alive", lambda pid: alive.get(pid, False))
+    monkeypatch.setattr(rt, "_is_expected_native_process", lambda pid, comp: pid == 12345)
     warnings = rt.cleanup_stale_pid_entries()
     assert any("999999" in w for w in warnings)
     entries = rt._read_pid_file()
     assert entries == {"bot": 12345}
 
     rt._port_checker = lambda: False
-    monkeypatch.setattr(rt, "_is_expected_native_process", lambda pid, comp: pid == 12345)
     running, detect_warnings = rt.detect_state()
     assert running
     assert any("di luar GUI" in w for w in detect_warnings)
@@ -315,3 +315,98 @@ def test_status_overall_healthy_dan_health_cache(tmp_path):
     count = len(calls)
     rt.status()
     assert len(calls) == count  # cache TTL
+
+
+def test_pid_file_v2_signature_dan_kompatibel_legacy(tmp_path):
+    import json
+
+    rt = make_runtime(tmp_path)
+    rt._write_pid_file({"bridge": 111})
+    payload = json.loads(rt.pid_file.read_text(encoding="utf-8"))
+    assert payload["version"] == 2
+    assert payload["entries"]["bridge"]["pid"] == 111
+    assert (
+        payload["entries"]["bridge"]["signature"]
+        == "perchance_chat_api.main:app"
+    )
+    assert rt._read_pid_file() == {"bridge": 111}
+
+    rt.pid_file.write_text(json.dumps({"bridge": 222, "bot": "333"}), encoding="utf-8")
+    assert rt._read_pid_file() == {"bridge": 222, "bot": 333}
+    assert rt._read_pid_records()["bridge"]["signature"] == ""
+
+
+def test_ownership_check_lebih_ketat_dan_signature_record(tmp_path, monkeypatch):
+    rt = make_runtime(tmp_path)
+    cmdlines = {
+        10: "C:\\Python\\python.exe -u main.py",
+        11: "C:\\Python\\python.exe other_main.py",
+        12: "C:\\Python\\python.exe -u main.py --monitor",
+        13: "C:\\Python\\python.exe -m uvicorn perchance_chat_api.main:app --port 8000",
+        14: "C:\\Python\\python.exe -m uvicorn perchance_chat_api.main:app --port 9000",
+    }
+    monkeypatch.setattr(
+        "tools.runtime_native._process_commandline",
+        lambda pid: cmdlines.get(pid, ""),
+    )
+    assert rt._is_expected_native_process(10, "bot") is True
+    assert rt._is_expected_native_process(11, "bot") is False
+    assert rt._is_expected_native_process(12, "bot") is False
+    assert rt._is_expected_native_process(13, "bridge") is True
+    assert rt._is_expected_native_process(14, "bridge") is False
+    assert rt._is_expected_pid_record(
+        "bot", {"pid": 10, "signature": "-u main.py"}
+    )
+    assert not rt._is_expected_pid_record(
+        "bot", {"pid": 10, "signature": "salah"}
+    )
+
+
+def test_orphan_dikenali_di_status_dan_stop_tidak_bunuh_unknown(tmp_path, monkeypatch):
+    rt = make_runtime(tmp_path, port_checker=lambda: True)
+    rt._write_pid_file({"bridge": 5150, "bot": 4242})
+    monkeypatch.setattr("tools.runtime_native.is_pid_alive", lambda pid: pid in {5150, 4242})
+    monkeypatch.setattr(
+        rt, "_is_expected_native_process", lambda pid, comp: (pid, comp) == (5150, "bridge")
+    )
+    killed: list[int] = []
+    monkeypatch.setattr(rt, "_kill_pid_tree", lambda pid: killed.append(pid))
+
+    running, warnings = rt.detect_state()
+    assert running is True
+    assert any("5150" in w and "orphan dikenali" in w for w in warnings)
+    assert any("4242" in w and "bukan proses native" in w for w in warnings)
+
+    status = rt.status()
+    bridge = status.component("bridge")
+    bot = status.component("bot")
+    assert bridge is not None and bridge.state == "degraded"
+    assert "5150" in bridge.detail and "orphan dikenali" in bridge.detail
+    assert bot is not None and bot.state == "stopped"
+
+    result = rt.stop()
+    assert result.ok
+    assert killed == [5150]
+    assert any("4242" in msg and "tidak dihentikan" in msg for _lvl, msg in rt.drain_events())
+    assert not rt.pid_file.exists()
+
+
+def test_cleanup_mempertahankan_pid_hidup_tak_dikenal_tanpa_membunuh(tmp_path, monkeypatch):
+    rt = make_runtime(tmp_path)
+    rt._write_pid_file({"bot": 333})
+    monkeypatch.setattr("tools.runtime_native.is_pid_alive", lambda pid: pid == 333)
+    monkeypatch.setattr(rt, "_is_expected_native_process", lambda pid, comp: False)
+    killed: list[int] = []
+    monkeypatch.setattr(rt, "_kill_pid_tree", lambda pid: killed.append(pid))
+
+    warnings = rt.cleanup_stale_pid_entries()
+    assert warnings == []
+    assert killed == []
+    assert rt._read_pid_file() == {"bot": 333}
+    assert rt.pid_file.exists()
+
+    result = rt.stop()
+    assert result.ok
+    assert killed == []
+    assert any("333" in msg and "tidak dihentikan" in msg for _lvl, msg in rt.drain_events())
+    assert not rt.pid_file.exists()

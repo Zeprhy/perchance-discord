@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 
@@ -31,6 +32,15 @@ from tools.runtime_models import (
 )
 
 MAX_LOG_LINES = 1500
+
+
+def _pid_signature(component: str) -> str:
+    """Penanda cmdline yang diharapkan untuk membuktikan ownership PID."""
+    if component == "bridge":
+        return "perchance_chat_api.main:app"
+    if component == "bot":
+        return "-u main.py"
+    return ""
 
 
 def is_pid_alive(pid: int) -> bool:
@@ -192,7 +202,7 @@ class NativeRuntime:
             self._events.clear()
             return events
 
-    def _read_pid_file(self) -> dict[str, int]:
+    def _read_pid_records(self) -> dict[str, dict[str, Any]]:
         path = self.pid_file
         if not path.exists():
             return {}
@@ -202,22 +212,78 @@ class NativeRuntime:
             return {}
         if not isinstance(data, dict):
             return {}
-        result: dict[str, int] = {}
+        records: dict[str, dict[str, Any]] = {}
+        source = data.get("entries")
+        if isinstance(source, dict):
+            for key, value in source.items():
+                record = self._normalize_pid_record(value)
+                if record is not None:
+                    records[str(key)] = record
+            return records
+        # Backward compatibility: format lama {"bridge": 123, "bot": 456}.
         for key, value in data.items():
-            if isinstance(value, int) and value > 0:
-                result[str(key)] = value
-            elif isinstance(value, str) and value.isdigit():
-                result[str(key)] = int(value)
-        return result
+            record = self._normalize_pid_record(value)
+            if record is not None:
+                records[str(key)] = record
+        return records
+
+    @staticmethod
+    def _normalize_pid_record(value: Any) -> dict[str, Any] | None:
+        if isinstance(value, int) and value > 0:
+            return {"pid": value, "signature": ""}
+        if isinstance(value, str) and value.isdigit() and int(value) > 0:
+            return {"pid": int(value), "signature": ""}
+        if isinstance(value, dict):
+            raw_pid = value.get("pid")
+            pid: int | None = None
+            if isinstance(raw_pid, int) and raw_pid > 0:
+                pid = raw_pid
+            elif isinstance(raw_pid, str) and raw_pid.isdigit() and int(raw_pid) > 0:
+                pid = int(raw_pid)
+            if pid is None:
+                return None
+            signature = value.get("signature")
+            return {
+                "pid": pid,
+                "signature": str(signature) if isinstance(signature, str) else "",
+            }
+        return None
+
+    def _read_pid_file(self) -> dict[str, int]:
+        return {
+            name: int(record["pid"])
+            for name, record in self._read_pid_records().items()
+        }
 
     def _write_pid_file(self, entries: dict[str, int]) -> None:
+        payload = {
+            "version": 2,
+            "entries": {
+                str(name): {
+                    "pid": int(pid),
+                    "signature": _pid_signature(str(name)),
+                }
+                for name, pid in entries.items()
+                if int(pid) > 0
+            },
+        }
         try:
             self.pid_file.parent.mkdir(parents=True, exist_ok=True)
-            temp = self.pid_file.with_name(f"{self.pid_file.name}.tmp")
-            temp.write_text(
-                json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8"
+            temp = self.pid_file.with_name(
+                f".{self.pid_file.name}.{os.getpid()}.{threading.get_ident()}."
+                f"{uuid.uuid4().hex[:8]}.tmp"
             )
-            temp.replace(self.pid_file)
+            try:
+                temp.write_text(
+                    json.dumps(payload, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                os.replace(temp, self.pid_file)
+            finally:
+                try:
+                    temp.unlink(missing_ok=True)
+                except OSError:
+                    pass
         except OSError:
             pass
 
@@ -229,10 +295,7 @@ class NativeRuntime:
         if entries:
             self._write_pid_file(entries)
         else:
-            try:
-                self.pid_file.unlink(missing_ok=True)
-            except OSError:
-                pass
+            self._clear_pid_file()
 
     def _clear_pid_file(self) -> None:
         try:
@@ -311,16 +374,20 @@ class NativeRuntime:
 
     def cleanup_stale_pid_entries(self) -> list[str]:
         warnings: list[str] = []
-        entries = self._read_pid_file()
-        if not entries:
+        records = self._read_pid_records()
+        if not records:
             return warnings
         kept: dict[str, int] = {}
-        for name, pid in entries.items():
+        for name, record in records.items():
+            pid = int(record["pid"])
             if is_pid_alive(pid):
+                # Tetap simpan PID hidup walau ownership belum terbukti:
+                # stop() tidak akan membunuhnya, tetapi entri tidak hilang
+                # hanya karena pembacaan command line gagal sementara.
                 kept[name] = pid
             else:
                 warnings.append(f"PID basi dibersihkan: {name}={pid}")
-        if kept != entries:
+        if set(kept) != set(records):
             if kept:
                 self._write_pid_file(kept)
             else:
@@ -334,14 +401,21 @@ class NativeRuntime:
         managed_pids = {
             int(proc.pid) for proc in self.procs if proc is not None and proc.poll() is None
         }
-        for name, pid in self._read_pid_file().items():
+        for name, record in self._read_pid_records().items():
+            pid = int(record["pid"])
             if pid in managed_pids:
                 continue
             if not is_pid_alive(pid):
                 warnings.append(f"PID basi ditemukan: {name}={pid}")
-            elif self._is_expected_native_process(pid, name):
+            elif self._is_expected_pid_record(name, record):
                 running = True
-                warnings.append(f"Proses native {name} PID {pid} berjalan di luar GUI")
+                warnings.append(
+                    f"Proses native {name} PID {pid} berjalan di luar GUI (orphan dikenali)"
+                )
+            else:
+                warnings.append(
+                    f"PID {name}={pid} bukan proses native yang dikenali; diabaikan"
+                )
         if self._port_checker() and not self._managed_alive(0):
             warnings.append("Port 8000 sudah terbuka oleh proses lain")
         return running, warnings
@@ -351,10 +425,43 @@ class NativeRuntime:
         if not cmdline:
             return False
         if component == "bridge":
-            return "perchance_chat_api.main:app" in cmdline and "uvicorn" in cmdline
+            return (
+                "perchance_chat_api.main:app" in cmdline
+                and "uvicorn" in cmdline
+                and "8000" in cmdline
+            )
         if component == "bot":
-            return "main.py" in cmdline and "python" in cmdline and "monitor" not in cmdline
+            return (
+                "-u main.py" in cmdline
+                and "python" in cmdline
+                and "monitor" not in cmdline
+            )
         return False
+
+    def _is_expected_pid_record(self, component: str, record: dict[str, Any]) -> bool:
+        pid = int(record.get("pid") or 0)
+        if pid <= 0:
+            return False
+        signature = str(record.get("signature") or "").strip().lower()
+        expected_signature = _pid_signature(component).lower()
+        if signature and expected_signature and signature != expected_signature:
+            return False
+        return self._is_expected_native_process(pid, component)
+
+    def _recognized_orphans(self) -> dict[str, int]:
+        managed_pids = {
+            int(proc.pid) for proc in self.procs if proc is not None and proc.poll() is None
+        }
+        orphans: dict[str, int] = {}
+        for name, record in self._read_pid_records().items():
+            pid = int(record["pid"])
+            if pid in managed_pids:
+                continue
+            if not is_pid_alive(pid):
+                continue
+            if self._is_expected_pid_record(name, record):
+                orphans[name] = pid
+        return orphans
 
     # ------------------------------------------------------------------ process
 
@@ -614,7 +721,7 @@ class NativeRuntime:
             self._stop_event.set()
             self._allow_auto_restart = False
             stopped: list[str] = []
-            prior_entries = self._read_pid_file()
+            prior_records = self._read_pid_records()
             managed_pids = {
                 int(proc.pid) for proc in self.procs if proc is not None
             }
@@ -622,12 +729,13 @@ class NativeRuntime:
                 if self.procs[idx] is not None:
                     self.stop_component(idx)
                     stopped.append(self.configs[idx]["name"])
-            for name, pid in prior_entries.items():
+            for name, record in prior_records.items():
+                pid = int(record["pid"])
                 if pid in managed_pids:
                     continue
                 if not is_pid_alive(pid):
                     continue
-                if self._is_expected_native_process(pid, name):
+                if self._is_expected_pid_record(name, record):
                     self._kill_pid_tree(pid)
                     stopped.append(f"{name}(orphan)")
                 else:
@@ -710,7 +818,11 @@ class NativeRuntime:
         cached_at, ok, detail = self._health_cache
         if now - cached_at < self._health_ttl:
             return ok, detail
-        if not self._managed_alive(0) and not self._port_checker():
+        if (
+            not self._managed_alive(0)
+            and not self._port_checker()
+            and "bridge" not in self._recognized_orphans()
+        ):
             self._health_cache = (now, False, "bridge tidak berjalan")
             return False, "bridge tidak berjalan"
         ok, detail, _data = self._health_checker(
@@ -722,24 +834,32 @@ class NativeRuntime:
     def status(self) -> RuntimeStatus:
         components: list[ComponentStatus] = []
         with self._lock:
+            orphans = self._recognized_orphans()
             for idx in (0, 1):
                 cfg = self.configs[idx]
                 proc = self.procs[idx]
                 if proc is not None and proc.poll() is None:
                     state = STATE_HEALTHY if self.states[idx] == STATE_HEALTHY else STATE_STARTING
                     detail = f"PID {proc.pid}"
+                    pid: int | None = proc.pid
                 else:
                     state = self.states[idx]
                     if state == STATE_HEALTHY:
                         state = STATE_ERROR
                     detail = ""
+                    pid = None
+                    orphan_pid = orphans.get(cfg["name"])
+                    if orphan_pid is not None:
+                        state = STATE_DEGRADED
+                        detail = f"PID {orphan_pid} (orphan dikenali, di luar GUI)"
+                        pid = orphan_pid
                 components.append(
                     ComponentStatus(
                         name=cfg["name"],
                         label=cfg["status_key"],
                         state=state,
                         detail=detail,
-                        pid=proc.pid if proc is not None and proc.poll() is None else None,
+                        pid=pid,
                         source="native",
                     )
                 )
@@ -753,6 +873,8 @@ class NativeRuntime:
             s in (STATE_HEALTHY, STATE_ERROR, STATE_STOPPED) for s in states
         ):
             overall = STATE_DEGRADED if any(s == STATE_HEALTHY for s in states) else STATE_ERROR
+        elif any(s == STATE_DEGRADED for s in states):
+            overall = STATE_DEGRADED
         elif all(s == STATE_STOPPED for s in states):
             overall = STATE_STOPPED
         else:

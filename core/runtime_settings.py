@@ -1,13 +1,41 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import threading
+import time
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from core.config import HISTORY_DIR, RP_DIALOGUE_LENGTH_DEFAULT, VN_ENABLED_DEFAULT
 
 # Disimpan di folder runtime, bukan di bridge/, agar toggle bertahan antar restart.
 SETTINGS_PATH = HISTORY_DIR / "runtime_settings.json"
+
+logger = logging.getLogger(__name__)
+
+_THREAD_LOCK = threading.RLock()
+_LOCK_TIMEOUT_SECONDS = 5.0
+_LOCK_POLL_SECONDS = 0.02
+
+
+class RuntimeSettingsError(RuntimeError):
+    """Kesalahan persistensi runtime settings."""
+
+
+class SettingsReadError(RuntimeSettingsError):
+    """runtime_settings.json ada tetapi tidak dapat dibaca dengan aman."""
+
+
+class SettingsWriteError(RuntimeSettingsError):
+    """runtime_settings.json gagal ditulis secara atomik."""
+
+
+class SettingsLockError(RuntimeSettingsError):
+    """Lock lintas proses untuk runtime_settings.json tidak didapat."""
 
 DIALOGUE_LENGTHS = ("short", "medium", "long")
 RUNTIME_MODES = ("native", "docker")
@@ -39,35 +67,167 @@ DIALOGUE_LENGTH_INSTRUCTIONS = {
 }
 
 
-def _read_settings() -> dict[str, Any]:
-    path = Path(SETTINGS_PATH)
-    if not path.exists():
-        return {}
+def _quarantine_corrupt(path: Path) -> bool:
+    """Pindahkan file settings rusak ke backup unik, tanpa menghapus datanya."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = path.with_name(
+        f"{path.name}.corrupt.{stamp}.{uuid.uuid4().hex[:8]}"
+    )
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        path.replace(backup)
+        logger.warning("[SETTINGS] File settings rusak dipindahkan ke %s", backup)
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError as exc:
+        logger.warning(
+            "[SETTINGS] Gagal memindahkan file settings rusak %s: %s", path, exc
+        )
+        return False
+
+
+def _read_settings(*, strict: bool = False) -> dict[str, Any]:
+    path = Path(SETTINGS_PATH)
+    with _THREAD_LOCK:
+        if not path.exists():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except ValueError:
+            if not _quarantine_corrupt(path) and strict:
+                raise SettingsReadError(
+                    f"File settings rusak dan tidak dapat dibackup: {path}"
+                )
+            return {}
+        except OSError as exc:
+            logger.warning("[SETTINGS] Gagal membaca %s: %s", path, exc)
+            if strict:
+                raise SettingsReadError(
+                    f"Gagal membaca runtime settings: {exc}"
+                ) from exc
+            return {}
+        if not isinstance(data, dict):
+            if not _quarantine_corrupt(path) and strict:
+                raise SettingsReadError(
+                    f"Format settings bukan objek JSON dan tidak dapat dibackup: {path}"
+                )
+            return {}
+        return data
+
+
+def _lock_timeout() -> float:
+    return max(0.0, float(_LOCK_TIMEOUT_SECONDS))
+
+
+def _acquire_file_lock(handle, lock_path: Path) -> None:
+    deadline = time.monotonic() + _lock_timeout()
+    if os.name == "nt":
+        import msvcrt
+
+        try:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"\0")
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError as exc:
+            raise SettingsLockError(
+                f"Gagal menyiapkan lock runtime settings: {exc}"
+            ) from exc
+        while True:
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise SettingsLockError(
+                        f"Timeout menunggu lock runtime settings: {lock_path}"
+                    ) from exc
+                time.sleep(_LOCK_POLL_SECONDS)
+    else:
+        import fcntl
+
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise SettingsLockError(
+                        f"Timeout menunggu lock runtime settings: {lock_path}"
+                    ) from exc
+                time.sleep(_LOCK_POLL_SECONDS)
+
+
+def _release_file_lock(handle) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+@contextmanager
+def _settings_file_lock(path: Path) -> Iterator[None]:
+    lock_path = path.with_name(f"{path.name}.lock")
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(lock_path, "a+b")
+    except OSError as exc:
+        raise SettingsLockError(
+            f"Gagal membuka lock runtime settings: {exc}"
+        ) from exc
+    try:
+        _acquire_file_lock(handle, lock_path)
+        try:
+            yield
+        finally:
+            _release_file_lock(handle)
+    finally:
+        handle.close()
 
 
 def _write_settings(data: dict[str, Any]) -> None:
     path = Path(SETTINGS_PATH)
+    serialized = json.dumps(data, ensure_ascii=False, indent=2)
+    temp_path = path.with_name(
+        f".{path.name}.{os.getpid()}.{threading.get_ident()}."
+        f"{uuid.uuid4().hex[:8]}.tmp"
+    )
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temp_path = path.with_name(f"{path.name}.tmp")
-        temp_path.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        temp_path.replace(path)
-    except OSError:
-        # Tetap kembalikan nilai baru walau disk gagal ditulis.
-        pass
+        with open(temp_path, "w", encoding="utf-8") as handle:
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, path)
+    except OSError as exc:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise SettingsWriteError(
+            f"Gagal menyimpan runtime settings: {exc}"
+        ) from exc
 
 
 def _update_settings(changes: dict[str, Any]) -> None:
-    data = _read_settings()
-    data.update(changes)
-    _write_settings(data)
+    path = Path(SETTINGS_PATH)
+    with _THREAD_LOCK:
+        with _settings_file_lock(path):
+            data = _read_settings(strict=True)
+            data.update(changes)
+            _write_settings(data)
 
 
 def is_vn_enabled() -> bool:

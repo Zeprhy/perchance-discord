@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from core.runtime_settings import RuntimeSettingsError
 from tools.runtime_manager import RuntimeManager
 from tools.runtime_models import (
     STATE_HEALTHY,
@@ -564,3 +565,162 @@ def test_integrasi_manager_dengan_runtime_asli_switch_dan_stop(tmp_path, monkeyp
         for c in docker_calls
     )
     assert "docker log" in manager.logs("bridge", kind="docker").lower()
+
+
+def test_apply_stop_timeout_tidak_menjalankan_target(tmp_path):
+    box = {"mode": "native"}
+
+    class StickyNative(FakeNative):
+        def stop(self):
+            self.calls.append("stop")
+            return CommandResult.success("stop dikirim tetapi proses tidak mati")
+
+    native = StickyNative(running=True)
+    docker = FakeDocker(running=False)
+    manager, _n, _d, _b = make_manager(tmp_path, native, docker, mode_box=box)
+    result = manager.apply_and_restart("docker")
+    assert not result.ok
+    assert "masih berjalan setelah stop" in result.message
+    assert "Runtime target tidak dijalankan" in result.message
+    assert docker.calls == []
+    assert native.running is True
+    assert manager.last_active_kind() == "native"
+    assert box["mode"] == "native"
+
+
+def test_apply_konflik_port_setelah_stop_memblokir_target(tmp_path, monkeypatch):
+    box = {"mode": "native"}
+    port_state = {"open": False}
+
+    class PortLeakingNative(FakeNative):
+        def stop(self):
+            self.calls.append("stop")
+            self.running = False
+            port_state["open"] = True
+            return CommandResult.success("native stopped")
+
+    manager, native, docker, _b = make_manager(
+        tmp_path,
+        PortLeakingNative(running=True),
+        FakeDocker(running=False),
+        mode_box=box,
+    )
+    manager._port_checker = lambda: port_state["open"]
+    monkeypatch.setattr("tools.runtime_manager.find_listening_pid", lambda port: 9999)
+    result = manager.apply_and_restart("docker")
+    assert not result.ok
+    assert "kondisi belum aman" in result.message
+    assert "9999" in result.message
+    assert "Runtime target tidak dijalankan" in result.message
+    assert docker.calls == []
+    assert native.running is False
+    assert manager.last_active_kind() is None
+    assert box["mode"] == "native"
+
+
+def test_start_runtime_port_tak_dikenal_diblokir(tmp_path, monkeypatch):
+    manager, native, docker, box = make_manager(
+        tmp_path,
+        FakeNative(
+            running=False,
+            preflight_result=preflight_error("Port 8000", "dipakai PID 7777"),
+        ),
+        FakeDocker(running=False),
+        port_open=True,
+    )
+    monkeypatch.setattr("tools.runtime_manager.find_listening_pid", lambda port: 7777)
+    result = manager.start_runtime("native")
+    assert not result.ok
+    assert "Preflight gagal" in result.message
+    assert "7777" in result.message
+    assert native.calls == []
+    assert box["mode"] == "native"
+
+
+def test_apply_rollback_dibatalkan_jika_target_masih_berjalan(tmp_path):
+    box = {"mode": "native"}
+
+    class PartialDocker(FakeDocker):
+        def start(self):
+            self.calls.append("start")
+            self.running = True
+            return CommandResult.failure("compose up gagal sebagian")
+
+    native = FakeNative(running=True)
+    docker = PartialDocker(running=False)
+    manager, _n, _d, _b = make_manager(tmp_path, native, docker, mode_box=box)
+    result = manager.apply_and_restart("docker")
+    assert not result.ok
+    assert "Rollback dibatalkan: Docker masih berjalan" in result.message
+    assert "stop" in native.calls
+    assert "start" not in native.calls
+    assert native.running is False
+    assert docker.running is True
+    assert manager.last_active_kind() == "docker"
+    assert box["mode"] == "native"
+
+
+def test_stop_all_wait_timeout_saat_sibuk_gagal_eksplisit(tmp_path):
+    manager, native, docker, _box = make_manager(
+        tmp_path, FakeNative(running=True), FakeDocker(running=True)
+    )
+    with manager._op_lock:
+        result = manager.stop_all(wait_timeout=0.01)
+    assert not result.ok
+    assert "masih berjalan" in result.message
+    assert native.running is True and docker.running is True
+    assert native.calls == [] and docker.calls == []
+
+    stopped = manager.stop_all(wait_timeout=0.1)
+    assert stopped.ok
+    assert native.running is False and docker.running is False
+
+
+def test_apply_save_mode_gagal_melaporkan_runtime_berjalan_tanpa_mode_tersimpan(tmp_path):
+    box = {"mode": "native"}
+
+    def failing_setter(value):
+        raise RuntimeSettingsError("disk penuh")
+
+    native = FakeNative(running=False)
+    docker = FakeDocker(running=False)
+    manager = RuntimeManager(
+        base_dir=tmp_path,
+        bridge_dir=tmp_path / "bridge",
+        health_url="http://127.0.0.1:8000/v1/health",
+        native_runtime=native,
+        docker_runtime=docker,
+        mode_getter=lambda: box["mode"],
+        mode_setter=failing_setter,
+        port_checker=lambda: False,
+        stop_poll_interval=0.001,
+        stop_verify_timeout=0.05,
+    )
+    result = manager.apply_and_restart("native")
+    assert not result.ok
+    assert "berjalan, tetapi mode gagal disimpan" in result.message
+    assert native.running is True
+    assert manager.last_active_kind() == "native"
+    assert result.data.get("running") is True
+    assert result.data.get("mode_saved") is False
+    assert box["mode"] == "native"
+
+
+def test_selected_mode_dan_active_runtime_tidak_tercampur(tmp_path):
+    box = {"mode": "docker"}
+    native = FakeNative(running=False)
+    docker = FakeDocker(available=True, running=False)
+    manager, _n, _d, _b = make_manager(
+        tmp_path, native, docker, mode_box=box
+    )
+    assert manager.selected_mode() == "docker"
+    assert manager.active_runtime_kind() is None
+    manager.detect()
+    assert manager.selected_mode() == "docker"
+    assert manager.active_runtime_kind() is None
+
+    native.running = True
+    manager.detect()
+    assert manager.selected_mode() == "docker"
+    assert manager.active_runtime_kind() == "native"
+    assert manager.last_active_kind() == "native"

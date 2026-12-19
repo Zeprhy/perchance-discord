@@ -239,7 +239,7 @@ class BotMonitorGUI:
         self.dialogue_preview_var = tk.StringVar(value="")
         self.roleplay_status_var = tk.StringVar(value="")
         self.length_buttons: dict[str, tk.Button] = {}
-        self.runtime_var = tk.StringVar(value=self.manager.current_mode())
+        self.runtime_var = tk.StringVar(value=self.manager.selected_mode())
         self.runtime_active_var = tk.StringVar(value="Runtime aktif: mendeteksi...")
         self.preflight_var = tk.StringVar(value="Validasi belum dijalankan.")
         self.runtime_active_label: Optional[tk.Label] = None
@@ -686,7 +686,7 @@ class BotMonitorGUI:
         for conflict in report.conflicts:
             self.logger.warning("[KONFLIK] %s", conflict)
         self._refresh_runtime_active_label()
-        mode = self.manager.current_mode()
+        mode = self.manager.selected_mode()
         if mode != RUNTIME_NATIVE:
             self.logger.info(
                 "[STARTUP] mode %s; runtime tidak di-auto-start (gunakan Validate / Apply & Restart).",
@@ -851,15 +851,23 @@ class BotMonitorGUI:
             text = "Runtime aktif: KONFLIK — " + self._last_detection.conflicts[0]
             color = PALETTE["danger"]
         else:
-            active = self.manager.last_active_kind()
+            active = self.manager.active_runtime_kind()
             if active:
                 label = RUNTIME_MODE_LABELS.get(active, active)
                 text = f"Runtime aktif: {label}"
                 color = PALETTE["success"]
             else:
                 selected = normalize_runtime_mode(self.runtime_var.get())
-                label = RUNTIME_MODE_LABELS.get(selected, selected)
-                text = f"Runtime aktif: tidak ada (pilihan: {label})"
+                selected_label = RUNTIME_MODE_LABELS.get(selected, selected)
+                saved = self.manager.selected_mode()
+                saved_label = RUNTIME_MODE_LABELS.get(saved, saved)
+                if selected != saved:
+                    text = (
+                        f"Runtime aktif: tidak ada (pilihan: {selected_label}; "
+                        f"mode tersimpan: {saved_label})"
+                    )
+                else:
+                    text = f"Runtime aktif: tidak ada (pilihan: {selected_label})"
                 color = PALETTE["muted"]
         self.runtime_active_var.set(text)
         self.runtime_active_label.config(fg=color)
@@ -1099,14 +1107,17 @@ class BotMonitorGUI:
             self.status_vars[idx].set(f"● {key} : {STATE_LABELS['disconnect']}")
             self.status_labels[idx].config(fg=STATE_COLORS["disconnect"])
 
-        if self.manager.is_busy() or self._operation_running:
+        if self._operation_running:
             self.logger.warning(
-                "[SHUTDOWN] operasi runtime masih berjalan; stop runtime dilewati."
+                "[SHUTDOWN] operasi runtime GUI masih berjalan; runtime tidak dihentikan otomatis."
             )
         else:
             try:
-                result = self.manager.stop_all()
-                self.logger.info("[SHUTDOWN] %s", result.message)
+                result = self.manager.stop_all(wait_timeout=2.0)
+                if result.ok:
+                    self.logger.info("[SHUTDOWN] %s", result.message)
+                else:
+                    self.logger.warning("[SHUTDOWN] %s", result.message)
             except Exception as exc:
                 self.logger.warning("[SHUTDOWN] gagal stop runtime: %s", exc)
 
