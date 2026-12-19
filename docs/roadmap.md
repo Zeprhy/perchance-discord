@@ -151,6 +151,7 @@ Catatan: Fase 1–3 sudah selesai dan diarsipkan di git history (commit `52a419f
 | Lorebook entry editor | Endpoint `POST/GET/PATCH/DELETE /v1/lore` sudah ada di bridge; client `tambah_lore`/`ambil_lore`/`hapus_lore` sudah ada di `core/bridge_client.py`. Tinggal CLI/GUI. **Selesai:** CLI `tools/lore_editor.py` + `buat_lore`/`patch_lore` di client. |
 | Scene continuity checker | Validasi pre-generate: lokasi/waktu/outfit/mode/karakter hadir, memakai `build_roleplay_context()` + `RPGroupCoordinator`. Bisa jadi `extra_instruction` peringatan, bukan blocker. **Selesai:** `core/continuity.py` + `registered_characters()` di koordinator group. |
 | `!lang id/en/jp` | `DEFAULT_GLOBAL_SYSTEM_PROMPT` saat ini memaksa Bahasa Indonesia; toggle runtime perlu menyuntik aturan bahasa baru dan mengubah aturan default jadi dinamis. |
+| Runtime Manager Native/Docker di GUI | **Selesai (lanjutan Fase 4):** `tools/runtime_{models,base,native,docker,manager}.py`; `tools/monitor.py` menjadi Control Plane dengan pilihan Native/Docker, Validate, Apply & Restart, switching aman, deteksi konflik/port/PID basi, rollback, log/health terpadu, dan persistensi `runtime_mode` di `history/runtime_settings.json`. Docker CLI/daemon tetap tidak diwajibkan untuk Native. |
 
 ---
 

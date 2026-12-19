@@ -10,6 +10,12 @@ from core.config import HISTORY_DIR, RP_DIALOGUE_LENGTH_DEFAULT, VN_ENABLED_DEFA
 SETTINGS_PATH = HISTORY_DIR / "runtime_settings.json"
 
 DIALOGUE_LENGTHS = ("short", "medium", "long")
+RUNTIME_MODES = ("native", "docker")
+RUNTIME_MODE_LABELS = {
+    "native": "Native",
+    "docker": "Docker",
+}
+DEFAULT_RUNTIME_MODE = "native"
 DIALOGUE_LENGTH_LABELS = {
     "short": "Pendek",
     "medium": "Sedang",
@@ -108,3 +114,26 @@ def dialogue_length_instruction(value: object = None) -> str:
     """Instruksi prompt untuk panjang dialog yang dipilih."""
     length = get_dialogue_length() if value is None else normalize_dialogue_length(value)
     return DIALOGUE_LENGTH_INSTRUCTIONS[length]
+
+
+def normalize_runtime_mode(
+    value: object, default: str = DEFAULT_RUNTIME_MODE
+) -> str:
+    text = str(value or "").strip().lower()
+    if text in RUNTIME_MODES:
+        return text
+    fallback = str(default or "").strip().lower()
+    return fallback if fallback in RUNTIME_MODES else DEFAULT_RUNTIME_MODE
+
+
+def get_runtime_mode() -> str:
+    """Mode runtime GUI yang terakhir dipilih (default native)."""
+    data = _read_settings()
+    return normalize_runtime_mode(data.get("runtime_mode"))
+
+
+def set_runtime_mode(value: object) -> str:
+    """Simpan pilihan runtime GUI; mengembalikan nilai tervalidasi."""
+    normalized = normalize_runtime_mode(value)
+    _update_settings({"runtime_mode": normalized})
+    return normalized

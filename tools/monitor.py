@@ -4,9 +4,7 @@ import ctypes
 import json
 import logging
 import os
-import queue
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -30,7 +28,9 @@ from core.config import (  # noqa: E402
 )
 from core.runtime_settings import (  # noqa: E402
     DIALOGUE_LENGTH_LABELS,
+    RUNTIME_MODE_LABELS,
     get_dialogue_length,
+    normalize_runtime_mode,
     set_dialogue_length,
 )
 from tools.monitor_theme import (  # noqa: E402
@@ -39,6 +39,19 @@ from tools.monitor_theme import (  # noqa: E402
     apply_theme,
     make_button,
     make_card,
+)
+from tools.runtime_manager import RuntimeManager  # noqa: E402
+from tools.runtime_models import (  # noqa: E402
+    STATE_DEGRADED,
+    STATE_ERROR,
+    STATE_HEALTHY,
+    STATE_STARTING,
+    STATE_STOPPED,
+    STATE_UNKNOWN,
+    RUNTIME_DOCKER,
+    RUNTIME_NATIVE,
+    DetectionReport,
+    PreflightResult,
 )
 
 BRIDGE_DIR = BASE_DIR / "bridge"
@@ -65,12 +78,24 @@ STATE_COLORS = {
     "disconnect": PALETTE["danger"],
     "processed": PALETTE["warning"],
     "connected": PALETTE["success"],
+    STATE_STOPPED: PALETTE["muted"],
+    STATE_HEALTHY: PALETTE["success"],
+    STATE_STARTING: PALETTE["warning"],
+    STATE_DEGRADED: PALETTE["warning"],
+    STATE_ERROR: PALETTE["danger"],
+    STATE_UNKNOWN: PALETTE["muted"],
 }
 
 STATE_LABELS = {
     "disconnect": "terputus",
     "processed": "menyala",
     "connected": "terhubung",
+    STATE_STOPPED: "berhenti",
+    STATE_HEALTHY: "terhubung",
+    STATE_STARTING: "menyala",
+    STATE_DEGRADED: "sebagian",
+    STATE_ERROR: "bermasalah",
+    STATE_UNKNOWN: "tidak diketahui",
 }
 
 DIALOGUE_PREVIEWS = {
@@ -178,23 +203,32 @@ class BotMonitorGUI:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Bot Monitor · Perchance RP")
-        self.root.geometry("440x600")
-        self.root.minsize(420, 560)
-        self.root.resizable(False, False)
+        self.root.geometry("460x730")
+        self.root.minsize(440, 700)
+        self.root.resizable(True, True)
         self.root.attributes("-topmost", True)
         apply_theme(root)
 
         self.logger = setup_monitor_logger()
-        self.procs: list[Optional[subprocess.Popen]] = [None, None]
-        self.queues: list[queue.Queue[str]] = [queue.Queue(), queue.Queue()]
+        self.manager = RuntimeManager(
+            base_dir=BASE_DIR,
+            bridge_dir=BRIDGE_DIR,
+            health_url=HEALTH_URL,
+            health_token=PERCHANCE_BEARER_TOKEN,
+            python_exe=PY_EXE,
+            bridge_startup_wait=BRIDGE_STARTUP_WAIT_SECONDS,
+            docker_startup_wait=max(120.0, BRIDGE_STARTUP_WAIT_SECONDS),
+        )
         self.log_buffers: list[list[str]] = [[], []]
         self.log_windows: dict[int, tk.Toplevel] = {}
         self.log_texts: dict[int, tk.Text] = {}
+        self._docker_log_jobs: dict[int, str] = {}
+        self._docker_log_busy: dict[int, bool] = {}
         self.status_vars: list[tk.StringVar] = []
         self.status_labels: list[tk.Label] = []
-        self.states: list[str] = ["processed", "processed"]
-        self.restart_counts: list[int] = [0, 0]
-        self.last_restart: list[float] = [0.0, 0.0]
+        self._operation_running = False
+        self._last_detection: Optional[DetectionReport] = None
+        self._bridge_was_healthy = False
 
         self._closing = False
         self._flush_job: Optional[str] = None
@@ -205,6 +239,11 @@ class BotMonitorGUI:
         self.dialogue_preview_var = tk.StringVar(value="")
         self.roleplay_status_var = tk.StringVar(value="")
         self.length_buttons: dict[str, tk.Button] = {}
+        self.runtime_var = tk.StringVar(value=self.manager.current_mode())
+        self.runtime_active_var = tk.StringVar(value="Runtime aktif: mendeteksi...")
+        self.preflight_var = tk.StringVar(value="Validasi belum dijalankan.")
+        self.runtime_active_label: Optional[tk.Label] = None
+        self.preflight_label: Optional[tk.Label] = None
 
         self.page_host = tk.Frame(root, bg=PALETTE["bg"])
         self.page_host.pack(fill=tk.BOTH, expand=True)
@@ -263,12 +302,12 @@ class BotMonitorGUI:
 
         for cfg in CMD_CONFIGS:
             key = cfg["status_key"]
-            var = tk.StringVar(value=f"● {key} : {STATE_LABELS['processed']}")
+            var = tk.StringVar(value=f"● {key} : {STATE_LABELS[STATE_UNKNOWN]}")
             lbl = tk.Label(
                 status_inner,
                 textvariable=var,
                 bg=PALETTE["surface"],
-                fg=STATE_COLORS["processed"],
+                fg=STATE_COLORS[STATE_UNKNOWN],
                 font=(FONT_FAMILY, 9, "bold"),
                 anchor="w",
             )
@@ -286,6 +325,8 @@ class BotMonitorGUI:
             anchor="w",
         )
         self.health_label.pack(anchor="w", fill=tk.X, pady=(6, 0))
+
+        self._build_runtime_card(page)
 
         role_card = tk.Frame(
             page,
@@ -368,6 +409,82 @@ class BotMonitorGUI:
         ).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 6))
 
         return page
+
+    def _build_runtime_card(self, page: tk.Frame) -> None:
+        card = make_card(page)
+        card.pack(fill=tk.X, padx=22, pady=(0, 10))
+        inner = tk.Frame(card, bg=PALETTE["surface"])
+        inner.pack(fill=tk.X, padx=16, pady=(9, 8))
+
+        top = tk.Frame(inner, bg=PALETTE["surface"])
+        top.pack(fill=tk.X)
+        tk.Label(
+            top,
+            text="Runtime",
+            bg=PALETTE["surface"],
+            fg=PALETTE["text"],
+            font=(FONT_FAMILY, 10, "bold"),
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        for value in (RUNTIME_NATIVE, RUNTIME_DOCKER):
+            tk.Radiobutton(
+                top,
+                text=RUNTIME_MODE_LABELS.get(value, value),
+                variable=self.runtime_var,
+                value=value,
+                command=self._on_runtime_selected,
+                bg=PALETTE["surface"],
+                fg=PALETTE["text"],
+                activebackground=PALETTE["surface"],
+                activeforeground=PALETTE["text"],
+                selectcolor=PALETTE["surface"],
+                highlightthickness=0,
+                bd=0,
+                font=(FONT_FAMILY, 9, "bold"),
+            ).pack(side=tk.LEFT, padx=(12, 0))
+
+        self.runtime_active_label = tk.Label(
+            inner,
+            textvariable=self.runtime_active_var,
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+            justify="left",
+            wraplength=380,
+        )
+        self.runtime_active_label.pack(fill=tk.X, pady=(4, 4))
+
+        buttons = tk.Frame(inner, bg=PALETTE["surface"])
+        buttons.pack(fill=tk.X)
+        buttons.grid_columnconfigure(0, weight=1)
+        buttons.grid_columnconfigure(1, weight=1)
+        make_button(
+            buttons,
+            "Validate",
+            self.validate_runtime,
+            variant="secondary",
+            pady=6,
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        make_button(
+            buttons,
+            "Apply & Restart",
+            self.apply_runtime,
+            variant="primary",
+            pady=6,
+        ).grid(row=0, column=1, sticky="ew", padx=(4, 0))
+
+        self.preflight_label = tk.Label(
+            inner,
+            textvariable=self.preflight_var,
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+            justify="left",
+            wraplength=380,
+        )
+        self.preflight_label.pack(fill=tk.X, pady=(5, 0))
 
     def _build_roleplay_page(self) -> tk.Frame:
         page = tk.Frame(self.page_host, bg=PALETTE["bg"])
@@ -558,168 +675,248 @@ class BotMonitorGUI:
     # ------------------------------------------------------------------ startup
 
     def _start_initial(self) -> None:
-        self._start_process(0)
-        threading.Thread(target=self._wait_health_then_bot, daemon=True).start()
-
-    def _wait_health_then_bot(self) -> None:
-        deadline = time.monotonic() + BRIDGE_STARTUP_WAIT_SECONDS
-        healthy = False
-        while time.monotonic() < deadline and not self._closing:
-            if self._health_ok():
-                healthy = True
-                break
-            time.sleep(2)
         if self._closing:
             return
-        if healthy:
-            self.logger.info("[STARTUP] bridge sehat, menjalankan bot Discord.")
+        self._run_operation_async("Deteksi runtime", self.manager.detect, self._on_initial_detection)
+
+    def _on_initial_detection(self, report: DetectionReport) -> None:
+        self._last_detection = report
+        for warning in report.warnings:
+            self.logger.warning("[DETEKSI] %s", warning)
+        for conflict in report.conflicts:
+            self.logger.warning("[KONFLIK] %s", conflict)
+        self._refresh_runtime_active_label()
+        mode = self.manager.current_mode()
+        if mode != RUNTIME_NATIVE:
+            self.logger.info(
+                "[STARTUP] mode %s; runtime tidak di-auto-start (gunakan Validate / Apply & Restart).",
+                mode,
+            )
+            return
+        if report.native_running:
+            self.logger.info("[STARTUP] runtime Native sudah berjalan; tidak start ulang.")
+            return
+        if report.docker_running:
+            self._set_runtime_message(
+                "Native dipilih tetapi Docker sedang aktif. Gunakan Apply & Restart untuk pindah.",
+                "warning",
+            )
+            return
+        if report.conflicts:
+            self._set_runtime_message(
+                "Tidak auto-start: " + "; ".join(report.conflicts), "danger"
+            )
+            return
+        self.logger.info("[STARTUP] Menjalankan runtime Native.")
+        self._run_operation_async(
+            "Start Native",
+            lambda: self.manager.start_runtime(RUNTIME_NATIVE),
+            lambda res: self._on_command_result("Start Native", res),
+        )
+
+    def _on_runtime_selected(self) -> None:
+        mode = normalize_runtime_mode(self.runtime_var.get())
+        label = RUNTIME_MODE_LABELS.get(mode, mode)
+        self._set_runtime_message(
+            f"Pilihan runtime: {label} (belum diterapkan). Klik Validate / Apply & Restart.",
+            "muted",
+        )
+        self._refresh_runtime_active_label()
+
+    # ------------------------------------------------------------------ operations
+
+    def _set_runtime_message(self, text: str, color_name: str = "muted") -> None:
+        clean = " ".join(str(text).split())
+        if len(clean) > 260:
+            clean = clean[:257] + "..."
+        self.preflight_var.set(clean)
+        if self.preflight_label is not None:
+            color = {
+                "success": PALETTE["success"],
+                "warning": PALETTE["warning"],
+                "danger": PALETTE["danger"],
+                "muted": PALETTE["muted"],
+            }.get(color_name, PALETTE["muted"])
+            self.preflight_label.config(fg=color)
+
+    def _run_operation_async(self, label: str, func, handler) -> None:
+        if self._closing or self._operation_running:
+            return
+        self._operation_running = True
+        self._set_runtime_message(f"{label}: sedang diproses...", "warning")
+        self._refresh_runtime_active_label()
+
+        def worker() -> None:
+            error: Exception | None = None
+            trace = ""
+            result = None
+            try:
+                result = func()
+            except Exception as exc:  # pragma: no cover - jalur defensif GUI
+                error = exc
+                trace = traceback.format_exc()
+
+            def finish() -> None:
+                self._operation_running = False
+                if self._closing:
+                    return
+                if error is not None:
+                    self.logger.error("[RUNTIME] %s gagal: %s\n%s", label, error, trace)
+                    self._set_runtime_message(
+                        f"✗ {label}: {type(error).__name__}: {error}", "danger"
+                    )
+                    self._refresh_runtime_active_label()
+                    return
+                handler(result)
+
+            self.root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def validate_runtime(self) -> None:
+        if self._closing or self._operation_running:
+            return
+        mode = normalize_runtime_mode(self.runtime_var.get())
+        label = RUNTIME_MODE_LABELS.get(mode, mode)
+        self._run_operation_async(
+            f"Validate {label}",
+            lambda: self.manager.preflight(mode),
+            lambda res, m=mode: self._on_preflight_result(m, res),
+        )
+
+    def _on_preflight_result(self, mode: str, result: PreflightResult) -> None:
+        label = RUNTIME_MODE_LABELS.get(mode, mode)
+        self.logger.info("[VALIDATE] %s\n%s", label, result.summary())
+        if result.ok and not result.warnings:
+            self._set_runtime_message(
+                f"✓ Validasi {label}: OK ({len(result.checks)} pemeriksaan)", "success"
+            )
+            self._refresh_runtime_active_label()
+            return
+        if result.ok:
+            details = [f"{c.name}: {c.detail}" for c in result.warnings[:2]]
+            more = "" if len(result.warnings) <= 2 else f" (+{len(result.warnings) - 2})"
+            self._set_runtime_message(
+                f"⚠ Validasi {label} lolos dengan catatan: " + "; ".join(details) + more,
+                "warning",
+            )
+            self._refresh_runtime_active_label()
+            return
+        details = [f"{c.name}: {c.detail}" for c in result.errors[:2]]
+        more = "" if len(result.errors) <= 2 else f" (+{len(result.errors) - 2} error)"
+        self._set_runtime_message(
+            f"✗ Validasi {label} gagal: " + "; ".join(details) + more, "danger"
+        )
+        self._refresh_runtime_active_label()
+
+    def apply_runtime(self) -> None:
+        if self._closing or self._operation_running:
+            return
+        mode = normalize_runtime_mode(self.runtime_var.get())
+        label = RUNTIME_MODE_LABELS.get(mode, mode)
+        self._run_operation_async(
+            f"Apply & Restart {label}",
+            lambda: self.manager.apply_and_restart(mode),
+            lambda res, l=label: self._on_command_result(f"Apply & Restart {l}", res),
+        )
+
+    def _on_command_result(self, label: str, result) -> None:
+        if result.ok:
+            self.logger.info("[RUNTIME] %s: %s", label, result.message)
+            self._set_runtime_message(f"✓ {label}: {result.message}", "success")
+            self._last_detection = None
+            self._refresh_runtime_active_label()
         else:
-            self.logger.warning(
-                "[STARTUP] bridge belum sehat setelah %ss, bot tetap dijalankan.",
-                BRIDGE_STARTUP_WAIT_SECONDS,
-            )
-        self.root.after(0, lambda: self._start_process(1))
-
-    def _health_ok(self) -> bool:
-        try:
-            with urllib.request.urlopen(build_health_request(), timeout=2.5) as resp:
-                return resp.status == 200
-        except Exception:
-            return False
-
-    # ------------------------------------------------------------------ process
-
-    def _start_process(self, idx: int) -> None:
-        if self._closing:
-            return
-        current = self.procs[idx]
-        if current is not None and current.poll() is None:
-            return
-
-        cfg = CMD_CONFIGS[idx]
-        child_env = os.environ.copy()
-        child_env["PYTHONUNBUFFERED"] = "1"
-        creation_flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-        try:
-            proc = subprocess.Popen(
-                cfg["cmd"],
-                cwd=str(cfg.get("cwd", BASE_DIR)),
-                env=child_env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                creationflags=creation_flags,
-            )
-            self.procs[idx] = proc
-            threading.Thread(
-                target=self._reader_thread, args=(proc, self.queues[idx]), daemon=True
-            ).start()
-            self._set_state(idx, "processed")
-        except Exception as exc:
-            self.procs[idx] = None
-            self.queues[idx].put(f"[ERROR STARTUP] {type(exc).__name__}: {exc}\n")
-            self._set_state(idx, "disconnect")
-            self._handle_exit(idx, None)
-
-    def _reader_thread(self, proc: subprocess.Popen, q: queue.Queue[str]) -> None:
-        try:
-            if proc.stdout is not None:
-                for line in proc.stdout:
-                    q.put(line)
-        except Exception:
-            pass
-        finally:
-            try:
-                if proc.stdout is not None:
-                    proc.stdout.close()
-            except Exception:
-                pass
-
-    @staticmethod
-    def _kill_process(proc: subprocess.Popen) -> None:
-        try:
-            subprocess.Popen(
-                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            )
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+            self.logger.warning("[RUNTIME] %s gagal: %s", label, result.message)
+            self._set_runtime_message(f"✗ {label}: {result.message}", "danger")
+            self._refresh_runtime_active_label()
 
     def restart_manual(self, idx: int) -> None:
-        if self._closing:
+        if self._closing or self._operation_running:
             return
-        proc = self.procs[idx]
-        if proc is not None and proc.poll() is None:
-            self._kill_process(proc)
-        self.procs[idx] = None
-        self.restart_counts[idx] = 0
-        self.last_restart[idx] = 0.0
-        self.logger.info("[CMD%d] restart manual", idx + 1)
-        self.root.after(800, lambda i=idx: self._start_process(i))
+        label = "API" if idx == 0 else "Bot"
+        self._run_operation_async(
+            f"Restart {label}",
+            lambda i=idx: self.manager.restart_component(i),
+            lambda res, l=label: self._on_command_result(f"Restart {l}", res),
+        )
+
+    def _refresh_runtime_active_label(self) -> None:
+        if self._closing or self.runtime_active_label is None:
+            return
+        if self._operation_running or self.manager.is_busy():
+            text = "Runtime aktif: sedang memproses..."
+            color = PALETTE["warning"]
+        elif self._last_detection is not None and self._last_detection.conflicts:
+            text = "Runtime aktif: KONFLIK — " + self._last_detection.conflicts[0]
+            color = PALETTE["danger"]
+        else:
+            active = self.manager.last_active_kind()
+            if active:
+                label = RUNTIME_MODE_LABELS.get(active, active)
+                text = f"Runtime aktif: {label}"
+                color = PALETTE["success"]
+            else:
+                selected = normalize_runtime_mode(self.runtime_var.get())
+                label = RUNTIME_MODE_LABELS.get(selected, selected)
+                text = f"Runtime aktif: tidak ada (pilihan: {label})"
+                color = PALETTE["muted"]
+        self.runtime_active_var.set(text)
+        self.runtime_active_label.config(fg=color)
 
     # ------------------------------------------------------------------ status
 
-    def _set_state(self, idx: int, state: str) -> None:
-        if self._closing:
+    def _apply_runtime_status(self) -> None:
+        try:
+            status = self.manager.status()
+        except Exception as exc:
+            self.logger.warning("[STATUS] gagal membaca status runtime: %s", exc)
             return
-        self.states[idx] = state
-        key = CMD_CONFIGS[idx]["status_key"]
-        self.status_vars[idx].set(f"● {key} : {STATE_LABELS.get(state, state)}")
-        self.status_labels[idx].config(fg=STATE_COLORS[state])
+        components = status.components[:2]
+        bridge_healthy = False
+        for idx, comp in enumerate(components):
+            state = comp.state if comp.state in STATE_LABELS else STATE_UNKNOWN
+            label = comp.label or CMD_CONFIGS[idx]["status_key"]
+            if comp.name == "bridge":
+                bridge_healthy = state == STATE_HEALTHY
+            self.status_vars[idx].set(
+                f"● {label} : {STATE_LABELS.get(state, state)}"
+            )
+            self.status_labels[idx].config(
+                fg=STATE_COLORS.get(state, PALETTE["muted"])
+            )
+        if bridge_healthy and not self._bridge_was_healthy:
+            self._bridge_was_healthy = True
+            self.root.after(500, self.check_server_health)
+        elif not bridge_healthy:
+            self._bridge_was_healthy = False
 
-    def _inspect_line_for_ready(self, idx: int, line: str) -> None:
-        if self.states[idx] == "connected":
-            return
-        markers = CMD_CONFIGS[idx].get("ready_markers", ())
-        if any(marker in line for marker in markers):
-            self._set_state(idx, "connected")
-            if idx == 0:
-                self.root.after(500, self.check_server_health)
+        detail = status.health_detail or ("OK" if status.health_ok else "FAIL")
+        self.health_var.set(f"Health : {detail}")
+        if status.health_ok:
+            self.health_label.config(fg=PALETTE["success"])
+        elif status.overall == STATE_STARTING or "belum" in detail.lower():
+            self.health_label.config(fg=PALETTE["warning"])
+        elif "tidak berjalan" in detail.lower():
+            self.health_label.config(fg=PALETTE["muted"])
+        else:
+            self.health_label.config(fg=PALETTE["danger"])
 
     def update_statuses(self) -> None:
         if self._closing:
             return
+        try:
+            self.manager.poll()
+            for level, message in self.manager.drain_events():
+                log_fn = getattr(self.logger, level, self.logger.info)
+                log_fn("%s", message)
+        except Exception as exc:
+            self.logger.warning("[RUNTIME] poll error: %s", exc)
 
-        for idx, proc in enumerate(self.procs):
-            if proc is not None and proc.poll() is not None and self.states[idx] != "disconnect":
-                self._handle_exit(idx, proc.returncode)
-
+        if not self._operation_running and not self.manager.is_busy():
+            self._apply_runtime_status()
+        self._refresh_runtime_active_label()
         self._status_job = self.root.after(250, self.update_statuses)
-
-    def _handle_exit(self, idx: int, code: Optional[int]) -> None:
-        self.logger.warning("[CMD%d] proses berhenti (exit code=%s)", idx + 1, code)
-        self._set_state(idx, "disconnect")
-        if self._closing:
-            return
-
-        now = time.monotonic()
-        if now - self.last_restart[idx] > 300:
-            self.restart_counts[idx] = 0
-        if self.restart_counts[idx] >= 3:
-            self.logger.error("[CMD%d] batas auto-restart tercapai.", idx + 1)
-            return
-
-        delay_seconds = (3, 10, 30)[self.restart_counts[idx]]
-        self.restart_counts[idx] += 1
-        self.last_restart[idx] = now
-        self.logger.info("[CMD%d] auto-restart dalam %d detik", idx + 1, delay_seconds)
-        self.root.after(
-            delay_seconds * 1000, lambda i=idx: self._restart_auto(i)
-        )
-
-    def _restart_auto(self, idx: int) -> None:
-        if self._closing:
-            return
-        self.logger.info("[CMD%d] auto-restart", idx + 1)
-        self._start_process(idx)
 
     # ------------------------------------------------------------------ logs
 
@@ -742,41 +939,107 @@ class BotMonitorGUI:
             font=("Consolas", 9),
         )
         txt.pack(fill=tk.BOTH, expand=True)
-        if self.log_buffers[idx]:
+        mode = self.manager.display_kind()
+        if mode == RUNTIME_DOCKER:
+            txt.insert(tk.END, "Memuat log Docker...\n")
+        elif self.log_buffers[idx]:
             txt.insert(tk.END, "".join(self.log_buffers[idx]))
             txt.see(tk.END)
         self.log_windows[idx] = win
         self.log_texts[idx] = txt
+        win.protocol("WM_DELETE_WINDOW", lambda i=idx, w=win: self._close_log_window(i, w))
+        if mode == RUNTIME_DOCKER:
+            self._start_docker_log_refresh(idx)
+
+    def _close_log_window(self, idx: int, win: tk.Toplevel) -> None:
+        job = self._docker_log_jobs.pop(idx, None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        self._docker_log_busy.pop(idx, None)
+        self.log_windows.pop(idx, None)
+        self.log_texts.pop(idx, None)
+        try:
+            if win.winfo_exists():
+                win.destroy()
+        except Exception:
+            pass
+
+    def _start_docker_log_refresh(self, idx: int) -> None:
+        if self._closing:
+            return
+        win = self.log_windows.get(idx)
+        if win is None or not win.winfo_exists():
+            return
+        if self.manager.display_kind() != RUNTIME_DOCKER:
+            return
+        if self._docker_log_busy.get(idx):
+            return
+        self._docker_log_busy[idx] = True
+
+        def worker() -> None:
+            try:
+                text = self.manager.logs(idx, kind=RUNTIME_DOCKER, tail=300)
+            except Exception as exc:
+                text = f"[ERROR] {type(exc).__name__}: {exc}"
+
+            def done() -> None:
+                self._docker_log_busy[idx] = False
+                if self._closing:
+                    return
+                w = self.log_windows.get(idx)
+                t = self.log_texts.get(idx)
+                if w is None or not w.winfo_exists() or t is None or not t.winfo_exists():
+                    return
+                t.delete("1.0", tk.END)
+                t.insert(tk.END, text)
+                t.see(tk.END)
+                if self.manager.display_kind() == RUNTIME_DOCKER:
+                    job = self.root.after(
+                        3000, lambda i=idx: self._start_docker_log_refresh(i)
+                    )
+                    self._docker_log_jobs[idx] = job
+
+            self.root.after(0, done)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def flush_queues(self) -> None:
         if self._closing:
             return
 
-        for idx, q in enumerate(self.queues):
-            lines_to_insert: list[str] = []
-            for _ in range(200):
-                try:
-                    line = q.get_nowait()
-                except queue.Empty:
-                    break
-                self._inspect_line_for_ready(idx, line)
+        try:
+            drained = self.manager.drain_native_lines()
+        except Exception as exc:
+            self.logger.warning("[LOG] gagal membaca output native: %s", exc)
+            drained = {}
+
+        for idx in (0, 1):
+            lines_to_insert = drained.get(idx, [])
+            if not lines_to_insert:
+                continue
+            for line in lines_to_insert:
                 self.logger.info("[CMD%d] %s", idx + 1, line.rstrip("\n"))
-                lines_to_insert.append(line)
 
-            if lines_to_insert:
-                buf = self.log_buffers[idx]
-                buf.extend(lines_to_insert)
-                if len(buf) > MAX_LOG_LINES:
-                    del buf[: len(buf) - MAX_LOG_LINES]
+            buf = self.log_buffers[idx]
+            buf.extend(lines_to_insert)
+            if len(buf) > MAX_LOG_LINES:
+                del buf[: len(buf) - MAX_LOG_LINES]
 
-                txt = self.log_texts.get(idx)
-                if txt is not None and txt.winfo_exists():
-                    txt.insert(tk.END, "".join(lines_to_insert))
-                    line_count = int(txt.index("end-1c").split(".")[0])
-                    if line_count > MAX_LOG_LINES:
-                        excess = line_count - MAX_LOG_LINES
-                        txt.delete("1.0", f"{excess + 1}.0")
-                    txt.see(tk.END)
+            txt = self.log_texts.get(idx)
+            if (
+                txt is not None
+                and txt.winfo_exists()
+                and self.manager.display_kind() != RUNTIME_DOCKER
+            ):
+                txt.insert(tk.END, "".join(lines_to_insert))
+                line_count = int(txt.index("end-1c").split(".")[0])
+                if line_count > MAX_LOG_LINES:
+                    excess = line_count - MAX_LOG_LINES
+                    txt.delete("1.0", f"{excess + 1}.0")
+                txt.see(tk.END)
 
         self._flush_job = self.root.after(100, self.flush_queues)
 
@@ -819,22 +1082,33 @@ class BotMonitorGUI:
         if self._closing:
             return
         self._closing = True
-        for job in (self._flush_job, self._status_job, self._roleplay_status_job):
+        jobs = [self._flush_job, self._status_job, self._roleplay_status_job]
+        jobs.extend(self._docker_log_jobs.values())
+        for job in jobs:
             if job is not None:
                 try:
                     self.root.after_cancel(job)
                 except Exception:
                     pass
+        self._docker_log_jobs.clear()
 
-        for idx in range(len(self.procs)):
-            self.states[idx] = "disconnect"
-            key = CMD_CONFIGS[idx]["status_key"]
+        for idx, cfg in enumerate(CMD_CONFIGS):
+            if idx >= len(self.status_vars):
+                break
+            key = cfg["status_key"]
             self.status_vars[idx].set(f"● {key} : {STATE_LABELS['disconnect']}")
             self.status_labels[idx].config(fg=STATE_COLORS["disconnect"])
 
-        for proc in self.procs:
-            if proc is not None and proc.poll() is None:
-                self._kill_process(proc)
+        if self.manager.is_busy() or self._operation_running:
+            self.logger.warning(
+                "[SHUTDOWN] operasi runtime masih berjalan; stop runtime dilewati."
+            )
+        else:
+            try:
+                result = self.manager.stop_all()
+                self.logger.info("[SHUTDOWN] %s", result.message)
+            except Exception as exc:
+                self.logger.warning("[SHUTDOWN] gagal stop runtime: %s", exc)
 
         for win in list(self.log_windows.values()):
             try:
@@ -842,6 +1116,8 @@ class BotMonitorGUI:
                     win.destroy()
             except Exception:
                 pass
+        self.log_windows.clear()
+        self.log_texts.clear()
 
         for handler in list(self.logger.handlers):
             try:

@@ -36,6 +36,16 @@ if not exist "%ROOT_DIR%bot_monitor.py" (
 
 set "BOT_PYTHON_EXE=%PY_EXE%"
 
+:: --- 1b. Mode runtime Docker terakhir: lewati persiapan Edge/CDP native ---
+set "RUNTIME_MODE=native"
+if exist "%ROOT_DIR%history\runtime_settings.json" (
+    for /f "usebackq delims=" %%M in (`powershell -NoProfile -Command "try { (Get-Content -Raw '%ROOT_DIR%history\runtime_settings.json' | ConvertFrom-Json).runtime_mode } catch { 'native' }" 2^>nul`) do set "RUNTIME_MODE=%%M"
+)
+if /i "%RUNTIME_MODE%"=="docker" (
+    echo [INFO] Mode runtime Docker terpilih; melewati Edge CDP/Validator native.
+    goto :START_MONITOR
+)
+
 :: --- 2. Validator: Tutup Edge Bot lama sampai benar-benar mati ---
 if not exist "%EDGE_EXE%" (
     echo [WARN] msedge.exe tidak ditemukan, lanjut buka Bot Monitor...

@@ -50,7 +50,7 @@ start_rp.bat                  # atau: python bot_monitor.py
 core/        Inti runtime: config, bridge client, sesi, state, routing, prompt, logging, continuity
 commands/    Handler perintah: router, aksi, roleplay, gambar, sesi/memori, persona
 ui/          Format balasan RP, embed bantuan, style.txt
-tools/       GUI Bot Monitor (host) + CLI editor lorebook (lore_editor.py)
+tools/       GUI Bot Monitor (host) + Runtime Manager (native/docker) + CLI editor lorebook
 behaviour/   GlobalSystemPrompt.txt, UserPersona.txt, Trigger.txt, CharacterPrompt/<id>.txt
 characters/  File kartu karakter (*.png) dan token bot (*.token)
 history/     State runtime per karakter (*_state.json, flag avatar)
@@ -79,13 +79,13 @@ bot_monitor.py   Entry point GUI Bot Monitor
 5. Jalankan `start_rp.bat` (membuka Edge CDP lalu Bot Monitor) atau langsung
    `python bot_monitor.py`.
 
-Bot Monitor akan menyalakan bridge, menunggu `/v1/health`, lalu menyalakan bot Discord.
-GUI terdiri dari dua halaman bertema warm minimalist: dashboard status/kontrol proses dan
-halaman **Pengaturan Roleplay** (tombol kartu `🎭 Pengaturan Roleplay` dengan tombol
-`← Kembali` di kiri atas). Halaman roleplay mengatur panjang dialog RP
-(`Pendek` / `Sedang` / `Panjang`) lengkap dengan contoh hasil; pilihan disimpan ke
-`history/runtime_settings.json` dan langsung dipakai bot pada balasan RP berikutnya tanpa
-restart. Mode khusus seperti `!text` tetap memakai gaya singkatnya sendiri.
+Bot Monitor default memakai **Native Runtime**: menyalakan bridge, menunggu `/v1/health`,
+lalu menyalakan bot Discord. GUI terdiri dari dua halaman bertema warm minimalist:
+dashboard status/kontrol runtime/roleplay dan halaman **Pengaturan Roleplay** (tombol kartu
+`🎭 Pengaturan Roleplay` dengan tombol `← Kembali` di kiri atas). Halaman roleplay mengatur
+panjang dialog RP (`Pendek` / `Sedang` / `Panjang`) lengkap dengan contoh hasil; pilihan
+disimpan ke `history/runtime_settings.json` dan langsung dipakai bot pada balasan RP
+berikutnya tanpa restart. Mode khusus seperti `!text` tetap memakai gaya singkatnya sendiri.
 Bridge juga bisa dijalankan manual dari folder `bridge/`:
 
 ```
@@ -116,6 +116,51 @@ Catatan Docker:
   healthcheck; GUI Bot Monitor tetap dipakai di host Windows.
 - `.env`, `bridge/.env`, karakter, history, log, dan prompt aktif tidak di-bake ke image
   (lihat `Dockerfile`, `bridge/Dockerfile`, `.dockerignore`).
+
+## Runtime Manager GUI (Native / Docker)
+
+Bot Monitor kini menjadi **Control Plane** untuk dua runtime dengan antarmuka seragam
+(`preflight`, `status`, `start`, `stop`, `logs`):
+
+- **Native** — menjalankan bridge (`python -m uvicorn ...`) dan bot (`python -u main.py`)
+  sebagai proses lokal Windows seperti sebelumnya. Tidak membutuhkan Docker.
+- **Docker** — menjalankan kedua service lewat `docker compose` dari root proyek
+  (`docker compose up -d --build`, `stop`, `restart <service>`, `logs`).
+
+Kontrol di kartu **Runtime** dashboard:
+
+- Pilihan **Native / Docker**.
+- **Validate** — preflight runtime terpilih:
+  - Native: lokasi Python, `main.py`, paket bridge, ketersediaan port 8000, serta warning
+    bila `.env`/`bridge/.env` belum ada.
+  - Docker: Docker CLI + Compose, Docker daemon (`docker info`), `docker-compose.yml`,
+    validasi `docker compose config -q`, port 8000, dan warning env file.
+  - Keduanya juga melaporkan konflik runtime (proses native dan container Docker aktif
+    bersamaan, port 8000 dipakai proses lain, atau PID file native basi).
+- **Apply & Restart** — memvalidasi target, menghentikan runtime lama secara aman lebih
+  dulu, memverifikasi sudah berhenti, baru menjalankan runtime target (tidak pernah dua
+  runtime aktif bersamaan). Bila start target gagal setelah runtime lama dihentikan,
+  manager mencoba rollback ke runtime sebelumnya dan melaporkan hasilnya. Pilihan runtime
+  yang berhasil disimpan di `history/runtime_settings.json` (`runtime_mode`) dan dipulihkan
+  saat GUI dibuka lagi.
+
+Catatan keamanan data & kompatibilitas:
+
+- Saat berpindah ke Docker, GUI memakai `docker compose stop` (bukan `down`, dan tidak
+  pernah `down -v`); container dihentikan tetapi volume/data (`bridge/data`, `characters`,
+  `history`, `behaviour`, `logs`) tetap utuh.
+- **Terminate Semua** menghentikan runtime aktif lalu menutup GUI; di mode Docker tetap
+  memakai `stop` tanpa menghapus volume.
+- Tombol **Cek Log API/Bot** membaca output proses native atau `docker compose logs` untuk
+  service terkait; **Restart API/Bot** me-restart proses native atau service Docker aktif.
+  **Cek Health Server** tetap memanggil `/v1/health` di `PERCHANCE_API_URL`.
+- Mode Native tetap default dan bisa berjalan tanpa Docker terpasang; Docker hanya
+  diprobe untuk deteksi konflik saat CLI-nya tersedia dan wajib saat mode Docker
+  divalidasi/dijalankan.
+- Saat mode Docker tersimpan, `start_rp.bat` melewati persiapan Edge CDP/Validator native
+  dan langsung membuka Bot Monitor (GUI tetap di host Windows).
+- `docker compose` manual di bagian atas tetap bisa dipakai; jangan menjalankan native dan
+  Docker bersamaan.
 
 ## Konfigurasi Environment
 
@@ -273,8 +318,11 @@ Atau jalankan `pytest` langsung dari root proyek.
 - Persona, trigger, dan `ui/style.txt` di-cache berdasarkan mtime file sehingga tidak
   dibaca ulang setiap pesan.
 - Bot Monitor menulis log ke `logs/monitor-YYYYMMDD.log`; bot menulis ke `logs/bot.log`.
-  Auto-restart monitor memakai backoff 3s, 10s, 30s (maksimal 3 kali per 5 menit) dan
-  tersedia tombol restart manual per proses.
+  Pada mode Native, auto-restart monitor memakai backoff 3s, 10s, 30s (maksimal 3 kali per
+  5 menit) dan tersedia tombol restart manual per proses. Pada mode Docker, restart
+  otomatis mengikuti `restart: unless-stopped` + healthcheck Compose; tombol restart
+  manual memanggil `docker compose restart <service>`. Runtime Manager menyimpan PID proses
+  native managed di `history/runtime_native_pids.json` untuk deteksi PID basi/orphan.
 - Jika bridge membalas 404 saat sesi dipakai, bot membersihkan sesi remote, membuat sesi
   baru, lalu mengirim ulang pesan user. Retry otomatis hanya untuk 429/502/503 saat
   generate; timeout tidak di-retry agar tidak menggandakan aksi.
