@@ -219,11 +219,15 @@ class BotMonitorGUI:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Bot Monitor · Perchance RP")
-        self.root.geometry("460x730")
-        self.root.minsize(440, 700)
+        self.root.geometry("700x900")
+        self.root.minsize(620, 760)
         self.root.resizable(True, True)
         self.root.attributes("-topmost", True)
         apply_theme(root)
+
+        # Responsif: konten perluas saat jendela di-resize.
+        self.root.grid_rowconfigure(0, weight=1)
+        self.root.grid_columnconfigure(0, weight=1)
 
         self.logger = setup_monitor_logger()
         self.manager = RuntimeManager(
@@ -296,13 +300,13 @@ class BotMonitorGUI:
         page.grid_columnconfigure(0, weight=1)
 
         header = tk.Frame(page, bg=PALETTE["bg"])
-        header.pack(fill=tk.X, padx=22, pady=(20, 10))
+        header.pack(fill=tk.X, padx=26, pady=(22, 8))
         tk.Label(
             header,
             text="Bot Monitor",
             bg=PALETTE["bg"],
             fg=PALETTE["text"],
-            font=(FONT_FAMILY, 18, "bold"),
+            font=(FONT_FAMILY, 20, "bold"),
             anchor="w",
         ).pack(anchor="w")
         tk.Label(
@@ -310,22 +314,22 @@ class BotMonitorGUI:
             text="Perchance RP Dashboard",
             bg=PALETTE["bg"],
             fg=PALETTE["muted"],
-            font=(FONT_FAMILY, 9),
+            font=(FONT_FAMILY, 10),
             anchor="w",
         ).pack(anchor="w", pady=(2, 0))
 
         status_card = make_card(page)
-        status_card.pack(fill=tk.X, padx=22, pady=(0, 12))
+        status_card.pack(fill=tk.X, padx=26, pady=(0, 14))
         status_inner = tk.Frame(status_card, bg=PALETTE["surface"])
-        status_inner.pack(fill=tk.X, padx=16, pady=14)
+        status_inner.pack(fill=tk.X, padx=18, pady=14)
         tk.Label(
             status_inner,
             text="Status",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
-            font=(FONT_FAMILY, 10, "bold"),
+            font=(FONT_FAMILY, 11, "bold"),
             anchor="w",
-        ).pack(anchor="w", pady=(0, 8))
+        ).pack(anchor="w", pady=(0, 10))
 
         for cfg in CMD_CONFIGS:
             key = cfg["status_key"]
@@ -335,10 +339,10 @@ class BotMonitorGUI:
                 textvariable=var,
                 bg=PALETTE["surface"],
                 fg=STATE_COLORS[STATE_UNKNOWN],
-                font=(FONT_FAMILY, 9, "bold"),
+                font=(FONT_FAMILY, 10, "bold"),
                 anchor="w",
             )
-            lbl.pack(anchor="w", fill=tk.X, pady=2)
+            lbl.pack(anchor="w", fill=tk.X, pady=3)
             self.status_vars.append(var)
             self.status_labels.append(lbl)
 
@@ -348,10 +352,10 @@ class BotMonitorGUI:
             textvariable=self.health_var,
             bg=PALETTE["surface"],
             fg=PALETTE["muted"],
-            font=(FONT_FAMILY, 8),
+            font=(FONT_FAMILY, 9),
             anchor="w",
         )
-        self.health_label.pack(anchor="w", fill=tk.X, pady=(6, 0))
+        self.health_label.pack(anchor="w", fill=tk.X, pady=(8, 0))
 
         self._build_runtime_card(page)
 
@@ -362,44 +366,33 @@ class BotMonitorGUI:
             highlightthickness=1,
             bd=0,
         )
-        role_card.pack(fill=tk.X, padx=22, pady=(0, 16))
-        tk.Button(
+        role_card.pack(fill=tk.X, padx=26, pady=(0, 18))
+        make_button(
             role_card,
-            text="🎭  Pengaturan Roleplay   ›",
-            command=self.show_roleplay_page,
-            bg=PALETTE["accent"],
-            fg=PALETTE["white"],
-            activebackground=PALETTE["accent_hover"],
-            activeforeground=PALETTE["white"],
-            relief="flat",
-            bd=0,
-            highlightthickness=0,
-            cursor="hand2",
-            font=(FONT_FAMILY, 11, "bold"),
-            anchor="w",
-            padx=16,
-            pady=12,
-        ).pack(fill=tk.X)
+            "🎭  Pengaturan Roleplay   ›",
+            self.show_roleplay_page,
+            variant="ghost",
+        ).pack(fill=tk.X, padx=2, pady=2)
         tk.Label(
             role_card,
             text="Atur panjang dialog, gaya bahasa, dan reaksi grup",
             bg=PALETTE["accent"],
-            fg="#FCEFE6",
-            font=(FONT_FAMILY, 8),
+            fg="#e8dcf7",
+            font=(FONT_FAMILY, 9),
             anchor="w",
-        ).pack(fill=tk.X, padx=18, pady=(0, 12))
+        ).pack(fill=tk.X, padx=20, pady=(0, 14))
 
         tk.Label(
             page,
             text="Kontrol Proses",
             bg=PALETTE["bg"],
             fg=PALETTE["text"],
-            font=(FONT_FAMILY, 10, "bold"),
+            font=(FONT_FAMILY, 11, "bold"),
             anchor="w",
-        ).pack(fill=tk.X, padx=24, pady=(0, 6))
+        ).pack(fill=tk.X, padx=28, pady=(0, 8))
 
         controls = tk.Frame(page, bg=PALETTE["bg"])
-        controls.pack(fill=tk.X, padx=22)
+        controls.pack(fill=tk.X, padx=26)
         controls.grid_columnconfigure(0, weight=1)
         controls.grid_columnconfigure(1, weight=1)
 
@@ -407,33 +400,33 @@ class BotMonitorGUI:
             controls,
             "Cek Log API",
             lambda: self.open_cmd_view(0, CMD_CONFIGS[0]["label"]),
-        ).grid(row=0, column=0, sticky="ew", padx=(0, 4), pady=4)
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 5), pady=5)
         make_button(
             controls,
             "Cek Log Bot",
             lambda: self.open_cmd_view(1, CMD_CONFIGS[1]["label"]),
-        ).grid(row=0, column=1, sticky="ew", padx=(4, 0), pady=4)
+        ).grid(row=0, column=1, sticky="ew", padx=(5, 0), pady=5)
         make_button(
             controls,
             "Cek Health Server",
             self.check_server_health,
-        ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=4)
+        ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=5)
         make_button(
             controls,
             "Restart API",
             lambda: self.restart_manual(0),
-        ).grid(row=2, column=0, sticky="ew", padx=(0, 4), pady=4)
+        ).grid(row=2, column=0, sticky="ew", padx=(0, 5), pady=5)
         make_button(
             controls,
             "Restart Bot",
             lambda: self.restart_manual(1),
-        ).grid(row=2, column=1, sticky="ew", padx=(4, 0), pady=4)
+        ).grid(row=2, column=1, sticky="ew", padx=(5, 0), pady=5)
         make_button(
             controls,
             "■  Terminate Semua",
             self.terminate_all,
             variant="danger",
-        ).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 6))
+        ).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 6))
 
         return page
 
@@ -535,29 +528,29 @@ class BotMonitorGUI:
             text="Pengaturan Roleplay",
             bg=PALETTE["bg"],
             fg=PALETTE["text"],
-            font=(FONT_FAMILY, 18, "bold"),
+            font=(FONT_FAMILY, 20, "bold"),
             anchor="w",
-        ).pack(fill=tk.X, padx=24, pady=(10, 2))
+        ).pack(fill=tk.X, padx=28, pady=(12, 2))
         tk.Label(
             page,
             text="Atur panjang dan gaya dialog karakter.",
             bg=PALETTE["bg"],
             fg=PALETTE["muted"],
-            font=(FONT_FAMILY, 9),
+            font=(FONT_FAMILY, 10),
             anchor="w",
-        ).pack(fill=tk.X, padx=24, pady=(0, 12))
+        ).pack(fill=tk.X, padx=28, pady=(0, 14))
 
         card = make_card(page)
-        card.pack(fill=tk.X, padx=22, pady=(0, 10))
+        card.pack(fill=tk.X, padx=28, pady=(0, 14))
         inner = tk.Frame(card, bg=PALETTE["surface"])
-        inner.pack(fill=tk.X, padx=16, pady=16)
+        inner.pack(fill=tk.X, padx=20, pady=18)
 
         tk.Label(
             inner,
             text="Panjang Dialog",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
-            font=(FONT_FAMILY, 10, "bold"),
+            font=(FONT_FAMILY, 11, "bold"),
             anchor="w",
         ).pack(anchor="w")
         tk.Label(
@@ -565,11 +558,11 @@ class BotMonitorGUI:
             text="Pilih seberapa detail balasan RP. Perubahan langsung dipakai pada balasan berikutnya.",
             bg=PALETTE["surface"],
             fg=PALETTE["muted"],
-            font=(FONT_FAMILY, 8),
+            font=(FONT_FAMILY, 9),
             anchor="w",
             justify="left",
-            wraplength=340,
-        ).pack(anchor="w", fill=tk.X, pady=(2, 10))
+            wraplength=360,
+        ).pack(anchor="w", fill=tk.X, pady=(4, 12))
 
         chips = tk.Frame(inner, bg=PALETTE["surface"])
         chips.pack(fill=tk.X)
@@ -583,10 +576,10 @@ class BotMonitorGUI:
                 highlightthickness=1,
                 cursor="hand2",
                 font=(FONT_FAMILY, 9, "bold"),
-                padx=10,
-                pady=8,
+                padx=14,
+                pady=10,
             )
-            chip.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=3)
+            chip.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=4)
             self.length_buttons[value] = chip
 
         tk.Label(
@@ -594,20 +587,20 @@ class BotMonitorGUI:
             text="Contoh hasil",
             bg=PALETTE["surface"],
             fg=PALETTE["muted"],
-            font=(FONT_FAMILY, 8, "bold"),
+            font=(FONT_FAMILY, 9, "bold"),
             anchor="w",
-        ).pack(anchor="w", fill=tk.X, pady=(14, 4))
+        ).pack(anchor="w", fill=tk.X, pady=(16, 4))
         tk.Label(
             inner,
             textvariable=self.dialogue_preview_var,
             bg=PALETTE["surface_alt"],
             fg=PALETTE["text"],
-            font=(FONT_FAMILY, 9),
+            font=(FONT_FAMILY, 10),
             justify="left",
             anchor="w",
-            wraplength=340,
-            padx=12,
-            pady=10,
+            wraplength=360,
+            padx=14,
+            pady=12,
         ).pack(fill=tk.X)
 
         make_button(
@@ -615,16 +608,16 @@ class BotMonitorGUI:
             "Simpan Pengaturan",
             self.save_roleplay_settings,
             variant="primary",
-        ).pack(fill=tk.X, pady=(14, 4))
+        ).pack(fill=tk.X, pady=(16, 4))
         tk.Label(
             inner,
             textvariable=self.roleplay_status_var,
             bg=PALETTE["surface"],
             fg=PALETTE["success"],
-            font=(FONT_FAMILY, 8),
+            font=(FONT_FAMILY, 9),
             anchor="w",
             justify="left",
-            wraplength=340,
+            wraplength=360,
         ).pack(fill=tk.X)
 
         tk.Label(
@@ -672,29 +665,36 @@ class BotMonitorGUI:
 
         # Baris channel ID.
         chan_row = tk.Frame(inner, bg=PALETTE["surface"])
-        chan_row.pack(fill=tk.X, pady=(0, 8))
+        chan_row.pack(fill=tk.X, pady=(0, 10))
         tk.Label(
             chan_row,
             text="Channel ID:",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
-            font=(FONT_FAMILY, 9),
+            font=(FONT_FAMILY, 10, "bold"),
             anchor="w",
         ).pack(side=tk.LEFT)
         chan_entry = tk.Entry(
             chan_row,
             textvariable=self.nudge_channel_var,
-            font=(FONT_FAMILY, 9),
-            width=20,
+            font=(FONT_FAMILY, 10),
+            width=22,
+            bg=PALETTE["surface_alt"],
+            fg=PALETTE["text"],
+            insertbackground=PALETTE["text"],
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=PALETTE["border"],
+            highlightcolor=PALETTE["accent"],
         )
-        chan_entry.pack(side=tk.LEFT, padx=(6, 6))
+        chan_entry.pack(side=tk.LEFT, padx=(8, 8), ipady=3)
         make_button(
             chan_row,
             "Muat",
             self._load_nudge_settings,
             variant="secondary",
-            pady=2,
-        ).pack(side=tk.LEFT)
+        ).pack(side=tk.LEFT, ipady=2)
         self.nudge_widgets["chan_entry"] = chan_entry
 
         # Main toggle.
@@ -704,17 +704,17 @@ class BotMonitorGUI:
             self._toggle_nudge_enabled,
             variant="success",
         )
-        self.nudge_toggle_btn.pack(fill=tk.X, pady=(0, 8))
+        self.nudge_toggle_btn.pack(fill=tk.X, pady=(0, 12))
 
         # Talkativeness (5 preset + custom 0-100).
         talk_row = tk.Frame(inner, bg=PALETTE["surface"])
-        talk_row.pack(fill=tk.X, pady=(0, 6))
+        talk_row.pack(fill=tk.X, pady=(0, 10))
         tk.Label(
             talk_row,
             text="Talkativeness:",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
-            font=(FONT_FAMILY, 9),
+            font=(FONT_FAMILY, 10, "bold"),
             anchor="w",
         ).pack(side=tk.LEFT)
         self.nudge_talkativeness_var = tk.StringVar(value="balanced")
@@ -726,40 +726,56 @@ class BotMonitorGUI:
             command=self._on_talkativeness_changed,
         )
         self.nudge_talkativeness_menu.configure(
-            font=(FONT_FAMILY, 9),
+            font=(FONT_FAMILY, 9, "bold"),
             bg=PALETTE["surface_alt"],
+            fg=PALETTE["text"],
+            activebackground=PALETTE["accent"],
+            activeforeground=PALETTE["white"],
             relief="flat",
             bd=0,
             highlightthickness=0,
-            width=14,
+            width=15,
         )
-        self.nudge_talkativeness_menu.pack(side=tk.LEFT, padx=(6, 0))
+        self.nudge_talkativeness_menu["menu"].configure(
+            bg=PALETTE["surface_alt"],
+            fg=PALETTE["text"],
+            font=(FONT_FAMILY, 9),
+        )
+        self.nudge_talkativeness_menu.pack(side=tk.LEFT, padx=(8, 0), ipady=3)
         self.nudge_talkativeness_custom_var = tk.StringVar(value="")
         self.nudge_talkativeness_custom_entry = tk.Entry(
             talk_row,
             textvariable=self.nudge_talkativeness_custom_var,
-            font=(FONT_FAMILY, 9),
+            font=(FONT_FAMILY, 10),
             width=6,
+            bg=PALETTE["surface_alt"],
+            fg=PALETTE["text"],
+            insertbackground=PALETTE["text"],
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=PALETTE["border"],
+            highlightcolor=PALETTE["accent"],
         )
-        self.nudge_talkativeness_custom_entry.pack(side=tk.LEFT, padx=(8, 0))
+        self.nudge_talkativeness_custom_entry.pack(side=tk.LEFT, padx=(10, 0), ipady=3)
         tk.Label(
             talk_row,
-            text="(0-100)",
+            text="(0–100)",
             bg=PALETTE["surface"],
             fg=PALETTE["muted"],
-            font=(FONT_FAMILY, 8),
+            font=(FONT_FAMILY, 9),
             anchor="w",
-        ).pack(side=tk.LEFT, padx=(4, 0))
+        ).pack(side=tk.LEFT, padx=(6, 0))
 
         # Frekuensi event adegan.
         freq_row = tk.Frame(inner, bg=PALETTE["surface"])
-        freq_row.pack(fill=tk.X, pady=(0, 6))
+        freq_row.pack(fill=tk.X, pady=(0, 10))
         tk.Label(
             freq_row,
             text="Frekuensi Event Adegan:",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
-            font=(FONT_FAMILY, 9),
+            font=(FONT_FAMILY, 10, "bold"),
             anchor="w",
         ).pack(side=tk.LEFT)
         self.nudge_freq_var = tk.StringVar(value="occasional")
@@ -770,24 +786,32 @@ class BotMonitorGUI:
             *freq_opts,
         )
         self.nudge_freq_menu.configure(
-            font=(FONT_FAMILY, 9),
+            font=(FONT_FAMILY, 9, "bold"),
             bg=PALETTE["surface_alt"],
+            fg=PALETTE["text"],
+            activebackground=PALETTE["accent"],
+            activeforeground=PALETTE["white"],
             relief="flat",
             bd=0,
             highlightthickness=0,
-            width=14,
+            width=15,
         )
-        self.nudge_freq_menu.pack(side=tk.LEFT, padx=(6, 0))
+        self.nudge_freq_menu["menu"].configure(
+            bg=PALETTE["surface_alt"],
+            fg=PALETTE["text"],
+            font=(FONT_FAMILY, 9),
+        )
+        self.nudge_freq_menu.pack(side=tk.LEFT, padx=(8, 0), ipady=3)
 
         # Perilaku interaksi (4 toggle boolean).
         inter_row = tk.Frame(inner, bg=PALETTE["surface"])
-        inter_row.pack(fill=tk.X, pady=(8, 6))
+        inter_row.pack(fill=tk.X, pady=(12, 6))
         tk.Label(
             inter_row,
-            text="Perilaku Interaksi:",
+            text="Perilaku Interaksi",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
-            font=(FONT_FAMILY, 9, "bold"),
+            font=(FONT_FAMILY, 10, "bold"),
             anchor="w",
         ).pack(anchor="w")
         self.nudge_bool_vars: dict[str, tk.BooleanVar] = {}
@@ -798,13 +822,13 @@ class BotMonitorGUI:
             "allow_random_scene_events",
         )
         bool_labels = {
-            "allow_character_to_character": "Karakter-Karakter",
-            "allow_character_to_user": "Karakter-User",
+            "allow_character_to_character": "Karakter–Karakter",
+            "allow_character_to_user": "Karakter–User",
             "allow_solo_activity": "Solo Activity",
             "allow_random_scene_events": "Event Acak",
         }
         bool_chips = tk.Frame(inter_row, bg=PALETTE["surface"])
-        bool_chips.pack(anchor="w", fill=tk.X, pady=(4, 0))
+        bool_chips.pack(anchor="w", fill=tk.X, pady=(6, 0))
         for key in bool_keys:
             var = tk.BooleanVar(value=True)
             self.nudge_bool_vars[key] = var
@@ -814,24 +838,25 @@ class BotMonitorGUI:
                 variable=var,
                 bg=PALETTE["surface"],
                 fg=PALETTE["text"],
-                font=(FONT_FAMILY, 8),
-                selectcolor=PALETTE["surface_alt"],
+                selectcolor=PALETTE["accent_soft"],
                 activebackground=PALETTE["surface"],
                 activeforeground=PALETTE["text"],
+                font=(FONT_FAMILY, 9, "bold"),
                 highlightthickness=0,
                 bd=0,
+                cursor="hand2",
             )
-            chk.pack(side=tk.LEFT, padx=(0, 10))
+            chk.pack(side=tk.LEFT, padx=(0, 14))
 
         # Advanced settings.
         adv_row = tk.Frame(inner, bg=PALETTE["surface"])
-        adv_row.pack(fill=tk.X, pady=(8, 6))
+        adv_row.pack(fill=tk.X, pady=(12, 6))
         tk.Label(
             adv_row,
-            text="Advanced:",
+            text="Advanced",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
-            font=(FONT_FAMILY, 9, "bold"),
+            font=(FONT_FAMILY, 10, "bold"),
             anchor="w",
         ).pack(anchor="w")
         self.nudge_adv_vars: dict[str, tk.StringVar] = {}
@@ -842,26 +867,35 @@ class BotMonitorGUI:
             ("Jeda Min Event (s)", "min_scene_event_interval", "60"),
         ]
         adv_chips = tk.Frame(adv_row, bg=PALETTE["surface"])
-        adv_chips.pack(anchor="w", fill=tk.X, pady=(4, 0))
+        adv_chips.pack(anchor="w", fill=tk.X, pady=(6, 0))
         for label, key, default in adv_entries:
             var = tk.StringVar(value=default)
             self.nudge_adv_vars[key] = var
             sub = tk.Frame(adv_chips, bg=PALETTE["surface"])
-            sub.pack(side=tk.LEFT, padx=(0, 12))
+            sub.pack(side=tk.LEFT, padx=(0, 16))
             tk.Label(
                 sub,
                 text=label,
                 bg=PALETTE["surface"],
                 fg=PALETTE["text"],
-                font=(FONT_FAMILY, 8),
+                font=(FONT_FAMILY, 9, "bold"),
                 anchor="w",
             ).pack(anchor="w")
-            tk.Entry(
+            ent = tk.Entry(
                 sub,
                 textvariable=var,
-                font=(FONT_FAMILY, 8),
+                font=(FONT_FAMILY, 9),
                 width=6,
-            ).pack(anchor="w", pady=(1, 0))
+                bg=PALETTE["surface_alt"],
+                fg=PALETTE["text"],
+                insertbackground=PALETTE["text"],
+                relief="flat",
+                bd=0,
+                highlightthickness=1,
+                highlightbackground=PALETTE["border"],
+                highlightcolor=PALETTE["accent"],
+            )
+            ent.pack(anchor="w", pady=(2, 0), ipady=2)
 
         # Tombol aksi + status.
         action_row = tk.Frame(inner, bg=PALETTE["surface"])
