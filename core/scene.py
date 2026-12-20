@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from pathlib import Path
+from typing import Any, Iterable, Optional
+
+from core.state import StateStore
 
 MAX_SCENE_FIELD_LEN = 200
 MAX_SCENE_EVENTS = 8
@@ -160,3 +163,129 @@ def generate_random_event(rng: Any = None) -> SceneEvent:
     """Pilih satu event adegan acak (deterministik bila rng diberi)."""
     generator = rng if rng is not None else random
     return SceneEvent(description=generator.choice(SCENE_EVENT_TEMPLATES))
+
+
+class SceneCoordinator:
+    """Menyimpan state adegan bersama per channel, opsional persisten ke JSON."""
+
+    def __init__(self, state_path: Optional[Path] = None) -> None:
+        self._scenes: dict[str, SceneState] = {}
+        self._store = StateStore(Path(state_path)) if state_path is not None else None
+        self._load()
+
+    def _load(self) -> None:
+        if self._store is None:
+            return
+        data = self._store.load()
+        raw_scenes = data.get("scenes")
+        if not isinstance(raw_scenes, dict):
+            return
+        for key, raw in raw_scenes.items():
+            self._scenes[str(key)] = normalize_scene(raw)
+
+    def _save(self) -> None:
+        if self._store is None:
+            return
+        self._store.save(
+            {"scenes": {key: scene.as_dict() for key, scene in self._scenes.items()}}
+        )
+
+    @staticmethod
+    def _key(channel_id: Any) -> str:
+        return str(channel_id)
+
+    def get(self, channel_id: Any) -> SceneState:
+        key = self._key(channel_id)
+        scene = self._scenes.get(key)
+        if scene is None:
+            scene = SceneState()
+            self._scenes[key] = scene
+        return scene
+
+    def set_scene(
+        self,
+        channel_id: Any,
+        *,
+        location: Optional[str] = None,
+        time_of_day: Optional[str] = None,
+        atmosphere: Optional[str] = None,
+    ) -> SceneState:
+        scene = self.get(channel_id)
+        if location is not None:
+            scene.location = _clean(location, MAX_SCENE_FIELD_LEN)
+        if time_of_day is not None:
+            scene.time_of_day = _clean(time_of_day, MAX_SCENE_FIELD_LEN)
+        if atmosphere is not None:
+            scene.atmosphere = _clean(atmosphere, MAX_SCENE_FIELD_LEN)
+        self._save()
+        return scene
+
+    def add_active(self, channel_id: Any, char_id: str) -> SceneState:
+        scene = self.get(channel_id)
+        char = _clean(char_id, MAX_SCENE_FIELD_LEN)
+        if char and char not in scene.active_characters:
+            scene.active_characters.append(char)
+            if len(scene.active_characters) > MAX_ACTIVE_CHARACTERS:
+                del scene.active_characters[: -MAX_ACTIVE_CHARACTERS]
+            self._save()
+        return scene
+
+    def set_active(self, channel_id: Any, char_ids: Iterable[str]) -> SceneState:
+        scene = self.get(channel_id)
+        cleaned: list[str] = []
+        for item in char_ids:
+            char = _clean(item, MAX_SCENE_FIELD_LEN)
+            if char and char not in cleaned:
+                cleaned.append(char)
+        scene.active_characters = cleaned[:MAX_ACTIVE_CHARACTERS]
+        self._save()
+        return scene
+
+    def push_event(
+        self, channel_id: Any, description: str, kind: str = "ambient"
+    ) -> Optional[SceneEvent]:
+        scene = self.get(channel_id)
+        event = record_event(scene, description, kind)
+        if event is not None:
+            self._save()
+        return event
+
+    def context(self, channel_id: Any) -> str:
+        scene = self._scenes.get(self._key(channel_id))
+        if scene is None:
+            return ""
+        return format_scene_context(scene)
+
+    def trigger_random_event(self, channel_id: Any, rng: Any = None) -> SceneEvent:
+        event = generate_random_event(rng)
+        self.push_event(channel_id, event.description, event.kind)
+        return event
+
+    def maybe_random_event(
+        self,
+        channel_id: Any,
+        *,
+        rng: Any = None,
+        chance: Optional[float] = None,
+        enabled: Optional[bool] = None,
+    ) -> Optional[SceneEvent]:
+        if enabled is None or chance is None:
+            from core import config
+
+            if enabled is None:
+                enabled = getattr(config, "SCENE_EVENTS_ENABLED", True)
+            if chance is None:
+                chance = getattr(config, "SCENE_EVENT_CHANCE", 0.35)
+        if not enabled:
+            return None
+        try:
+            chance_value = float(chance)
+        except (TypeError, ValueError):
+            chance_value = 0.0
+        if chance_value <= 0.0:
+            return None
+        if chance_value < 1.0:
+            generator = rng if rng is not None else random
+            if generator.random() >= chance_value:
+                return None
+        return self.trigger_random_event(channel_id, rng)

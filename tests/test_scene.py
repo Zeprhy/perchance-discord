@@ -59,3 +59,38 @@ def test_generate_random_event_deterministik():
     b = generate_random_event(random.Random(7))
     assert a == b
     assert a.description in SCENE_EVENT_TEMPLATES
+
+
+from core.scene import SceneCoordinator
+
+
+def test_scene_coordinator_per_channel_terisolasi():
+    coord = SceneCoordinator()
+    coord.set_scene(1, location="Kafe", time_of_day="malam", atmosphere="hujan")
+    coord.add_active(1, "seika")
+    coord.push_event(1, "Lampu mati")
+    assert coord.get(1).location == "Kafe"
+    assert coord.get("1").location == "Kafe"
+    assert coord.get(2).location == ""
+    assert coord.get(1).active_characters == ["seika"]
+    assert "Lampu mati" in coord.context(1)
+    assert coord.context(2) == ""
+
+
+def test_scene_coordinator_persist_dan_reload(tmp_path):
+    path = tmp_path / "scenes.json"
+    coord = SceneCoordinator(path)
+    coord.set_scene("555", location="Kafe")
+    coord.push_event("555", "Hujan turun")
+    reloaded = SceneCoordinator(path)
+    assert reloaded.get("555").location == "Kafe"
+    assert reloaded.get("555").events[-1].description == "Hujan turun"
+
+
+def test_maybe_random_event_mengikuti_chance_dan_enabled():
+    coord = SceneCoordinator()
+    assert coord.maybe_random_event(1, chance=0.0) is None
+    assert coord.maybe_random_event(1, chance=1.0, enabled=False) is None
+    event = coord.maybe_random_event(1, chance=1.0, rng=random.Random(1))
+    assert event is not None
+    assert coord.get(1).events[-1].description == event.description
