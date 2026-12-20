@@ -188,6 +188,9 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `SCENE_EVENTS_ENABLED` | `true` | Event adegan bersama acak (cuaca/gangguan/suasana) |
 | `SCENE_EVENT_CHANCE` | `0.35` | Peluang event adegan acak tiap putaran inisiatif |
 | `PROACTIVE_PAIR_EVERY` | `3` | Tiap berapa putaran inisiatif dipakai percakapan pasangan karakter |
+| `NUDGE_ENABLED` | `true` | Aktifkan Nudge (GUI kontrol interaksi otomatis per-channel) |
+| `NUDGE_TALKATIVENESS` | `balanced` | Default talkativeness: silent|shy|balanced|talkative|very_talkative |
+| `NUDGE_SCENE_EVENT_FREQUENCY` | `occasional` | Default frekuensi event adegan: rare|occasional|frequent|very_frequent |
 | `ORPHAN_CLEANUP_ENABLED` | `true` | Bersihkan karakter/chat remote yatim saat bot utama startup |
 | `ORPHAN_CLEANUP_GRACE_SECONDS` | `60` | Remote yang lebih baru dari ini tidak dianggap orphan |
 | `ENERGY_DECAY_PER_TURN` | `2` | Pengurangan energi karakter tiap giliran RP |
@@ -215,6 +218,7 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
   hubungan antar karakter; `+10`/`-5` mengubah relatif, angka mengubah absolut. Saat
   label naik ke `Dekat`, scene khusus terbuka.
 - `!ooc <tanya>` / `!scene <lokasi | waktu | suasana>` / `!event [random|<deskripsi>]` / `!timeskip <waktu>` — kontrol roleplay dan scene adegan bersama.
+- `!nudge` — buka GUI pengaturan interaksi otomatis per-channel (Nudge): main toggle, talkativeness, scene event frequency, dan toggle interaksi.
 - `!schedule [list|add|apply|remove]` (alias `!calendar`) — kelola jadwal/event cerita:
   `!schedule add <judul> | <waktu> | <lokasi> | <suasana>`, `list`, `apply <nomor>`
   (menulis field non-kosong ke `world_state`), `remove <nomor>`.
@@ -261,6 +265,26 @@ ada ≥2 karakter dan giliran inisiatif mencapai `PROACTIVE_PAIR_EVERY`, dua kar
 berbincang satu sama lain tanpa pemicu user. Event adegan acak (`SCENE_EVENTS_ENABLED`)
 dapat muncul saat inisiatif dan ditampilkan kepada semua karakter. Dibatasi kuota per jam,
 cooldown, dan jeda antar inisiatif; default aktif.
+
+## Nudge — Kontrol Interaksi Otomatis per-Channel (GUI)
+
+Nudge memungkinkan user mengatur seberapa aktif karakter melakukan interaksi
+otomatis langsung melalui Discord, tanpa mengedit `.env`. Buka dengan command
+`!nudge` di channel yang diinginkan.
+
+**Pengaturan utama:**
+- **Main Toggle** — aktifkan/nonaktifkan Nudge untuk channel ini. Ketika dimatikan, tidak ada inisiatif otomatis.
+- **Talkativeness** — 5 preset (Silent, Shy, Balanced, Talkative, Very Talkative) yang memengaruhi probabilitas kesempatan inisiatif. Cooldown, idle threshold, dan hourly limit tetap hard limits; talkativeness tinggi tidak melewati batas ini.
+- **Scene Event Frequency** — 4 tier (Rare, Occasional, Frequent, Very Frequent) yang menentukan peluang event adegan acak, terpisah dari Talkativeness.
+- **Interaction Behavior** — toggle independen untuk karakter-ke-karakter, karakter-ke-user, aktivitas solo, dan event adegan acak.
+
+**Advanced Settings** (via modal): minimum idle duration, cooldown, maks interaksi per jam, dan jeda minimum antar scene event.
+
+**Per-channel:** setiap channel punya pengaturan sendiri. Channel tanpa override mewarisi nilai dari `.env`. Reset to Default menghapus override dan kembali ke `.env`.
+
+**Permission:** hanya administrator atau pengguna dengan `manage_channels` yang dapat mengubah pengaturan. DM diizinkan tanpa check guild.
+
+**Backward compatibility:** `GROUP_PROACTIVE_ENABLED=false` di `.env` adalah master switch — Nudge per-channel tidak boleh mengaktifkannya. Pengubahan via GUI berlaku tanpa restart dan persist setelah restart.
 
 ## Prompt Karakter (Overlay)
 
