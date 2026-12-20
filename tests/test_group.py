@@ -397,6 +397,23 @@ class _NudgeFakeStore:
             self._settings.allow_random_scene_events
         )
 
+    def initiative_probability(self, channel_id):
+        from core.nudge_settings import TALKATIVENESS_PROBABILITY
+
+        settings = self._settings
+        t = settings.talkativeness
+        if t == "custom" and settings.talkativeness_value is not None:
+            return max(0.0, min(1.0, float(settings.talkativeness_value) / 100.0))
+        return TALKATIVENESS_PROBABILITY.get(t, TALKATIVENESS_PROBABILITY["balanced"])
+
+    def scene_event_chance(self, channel_id):
+        from core.nudge_settings import SCENE_EVENT_FREQUENCY_CHANCE
+
+        return SCENE_EVENT_FREQUENCY_CHANCE.get(
+            self._settings.scene_event_frequency,
+            SCENE_EVENT_FREQUENCY_CHANCE["occasional"],
+        )
+
 
 def test_apply_nudge_settings_sets_coordinator_params():
     store = _NudgeFakeStore(NudgeSettings(
@@ -422,3 +439,123 @@ def test_global_env_false_forces_proactive_off():
     group = RPGroupCoordinator(enabled=True, nudge_store=store)
     group.apply_nudge_settings(12345, global_proactive_enabled=False)
     assert group.proactive_enabled is False
+
+
+class _FixedRng:
+    def __init__(self, value: float):
+        self.value = value
+
+    def random(self) -> float:
+        return self.value
+
+    def choice(self, seq):
+        return seq[0] if seq else None
+
+
+async def test_maybe_proactive_aplikasikan_nudge_override_idle_seconds(monkeypatch):
+    """maybe_proactive harus menerapkan override idle_seconds dari Nudge per-channel,
+    bukan hanya default boot dari .env."""
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    now = [1000.0]
+    store = _NudgeFakeStore(NudgeSettings(
+        enabled=True, talkativeness="very_talkative",
+        idle_seconds=60.0, cooldown=0.0, max_per_hour=10,
+    ))
+    coordinator = RPGroupCoordinator(
+        enabled=True,
+        proactive_enabled=True,
+        proactive_idle_seconds=180.0,  # default boot dari .env
+        proactive_cooldown=0.0,
+        proactive_max_per_hour=10,
+        clock=lambda: now[0],
+        nudge_store=store,
+    )
+    seika = FakeBot("seika", "Seika", 10)
+    coordinator.register(seika)
+    coordinator.bind_user(seika)
+    channel = FakeChannel([])
+    channel.guild = object()
+    message = FakeDiscordMessage(FakeAuthor(99, "Ayu"), "Halo", 1)
+    message.channel = channel
+    coordinator.note_activity(channel, message)
+
+    # 61 detik: default boot 180 belum eligible, tapi override Nudge 60 sudah eligible.
+    now[0] += 61
+    target = await coordinator.maybe_proactive()
+    assert target is seika
+    await asyncio.sleep(0)
+    assert len(seika.initiatives) == 1
+    await coordinator.close()
+
+
+async def test_maybe_proactive_talkativeness_probability_mencegah_inisiatif(monkeypatch):
+    """Talkativeness 'silent' (prob 0.05) dengan rng=1.0 harus mencegah inisiatif
+    meski channel sudah eligible (idle/cooldown/kuota terpenuhi)."""
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    now = [1000.0]
+    store = _NudgeFakeStore(NudgeSettings(
+        enabled=True, talkativeness="silent",  # probabilitas 0.05
+        idle_seconds=60.0, cooldown=0.0, max_per_hour=10,
+    ))
+    coordinator = RPGroupCoordinator(
+        enabled=True,
+        proactive_enabled=True,
+        proactive_idle_seconds=60.0,
+        proactive_cooldown=0.0,
+        proactive_max_per_hour=10,
+        clock=lambda: now[0],
+        rng=_FixedRng(1.0),  # selalu gagal roll probabilitas
+        nudge_store=store,
+    )
+    seika = FakeBot("seika", "Seika", 10)
+    coordinator.register(seika)
+    coordinator.bind_user(seika)
+    channel = FakeChannel([])
+    channel.guild = object()
+    message = FakeDiscordMessage(FakeAuthor(99, "Ayu"), "Halo", 1)
+    message.channel = channel
+    coordinator.note_activity(channel, message)
+
+    now[0] += 61  # lewat ambang idle
+    assert await coordinator.maybe_proactive() is None
+    assert len(seika.initiatives) == 0
+    await coordinator.close()
+
+
+async def test_maybe_proactive_talkativeness_tidak_bypass_cooldown(monkeypatch):
+    """Talkativeness sangat tinggi tidak boleh melewati batas keras cooldown."""
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    now = [1000.0]
+    store = _NudgeFakeStore(NudgeSettings(
+        enabled=True, talkativeness="very_talkative",  # probabilitas 0.95
+        idle_seconds=60.0, cooldown=300.0, max_per_hour=10,
+    ))
+    coordinator = RPGroupCoordinator(
+        enabled=True,
+        proactive_enabled=True,
+        proactive_idle_seconds=60.0,
+        proactive_cooldown=300.0,
+        proactive_max_per_hour=10,
+        clock=lambda: now[0],
+        rng=_FixedRng(0.0),  # selalu lolos probabilitas
+        nudge_store=store,
+    )
+    seika = FakeBot("seika", "Seika", 10)
+    coordinator.register(seika)
+    coordinator.bind_user(seika)
+    channel = FakeChannel([])
+    channel.guild = object()
+    message = FakeDiscordMessage(FakeAuthor(99, "Ayu"), "Halo", 1)
+    message.channel = channel
+    coordinator.note_activity(channel, message)
+
+    now[0] += 61  # lewat idle
+    assert await coordinator.maybe_proactive() is seika
+    await asyncio.sleep(0)
+    assert len(seika.initiatives) == 1
+
+    # Masih dalam cooldown (300 detik), meski talkativeness sangat tinggi.
+    now[0] += 10
+    assert await coordinator.maybe_proactive() is None
+    assert len(seika.initiatives) == 1  # tidak bertambah
+    await coordinator.close()

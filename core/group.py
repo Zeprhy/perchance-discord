@@ -142,6 +142,7 @@ class RPGroupCoordinator:
         self._proactive_cursor = 0
         self._proactive_task: Optional[asyncio.Task[Any]] = None
         self.nudge_store = nudge_store
+        self._global_proactive_enabled = bool(GROUP_PROACTIVE_ENABLED)
 
     @staticmethod
     def _channel_id(channel: Any) -> Any:
@@ -260,6 +261,14 @@ class RPGroupCoordinator:
         for channel_id, last_activity in sorted(
             self._last_activity.items(), key=lambda item: item[1]
         ):
+            # Terapkan pengaturan Nudge per-channel (GUI override .env) sebelum
+            # cek ambang idle, cooldown, dan kuota per jam. Global .env=false
+            # adalah master switch: memaksa semua channel off.
+            self.apply_nudge_settings(
+                channel_id, global_proactive_enabled=self._global_proactive_enabled
+            )
+            if not self.proactive_enabled:
+                continue
             if now - last_activity < self.proactive_idle_seconds:
                 continue
             last_proactive = self._last_proactive.get(channel_id)
@@ -302,7 +311,7 @@ class RPGroupCoordinator:
 
     async def maybe_proactive(self, now: Optional[float] = None) -> Optional[Any]:
         """Pilih satu karakter untuk memulai topik bila channel sudah sepi."""
-        if not self.enabled or not self.proactive_enabled or len(self._bots) < 2:
+        if not self.enabled or len(self._bots) < 1:
             return None
         self._tasks = {task for task in self._tasks if not task.done()}
         if self._tasks:
@@ -311,19 +320,15 @@ class RPGroupCoordinator:
         channel_id = self._eligible_proactive_channel(current)
         if channel_id is None:
             return None
-        target = self._pick_proactive_bot()
-        message = self._last_user_message.get(channel_id)
-    async def maybe_proactive(self, now: Optional[float] = None) -> Optional[Any]:
-        """Pilih satu karakter untuk memulai topik bila channel sudah sepi."""
-        if not self.proactive_enabled or len(self._bots) < 1:
-            return None
-        self._tasks = {task for task in self._tasks if not task.done()}
-        if self._tasks:
-            return None
-        current = self._clock() if now is None else now
-        channel_id = self._eligible_proactive_channel(current)
-        if channel_id is None:
-            return None
+
+        # Talkativeness probability gate: menentukan apakah inisiatif terjadi
+        # di siklus yang layak. Tidak melewati ambang idle, cooldown, dan
+        # hourly limit (dicek di _eligible_proactive_channel).
+        if self.nudge_store is not None:
+            probability = self.nudge_store.initiative_probability(channel_id)
+            if self._rng.random() > probability:
+                return None
+
         target = self._pick_proactive_bot()
         message = self._last_user_message.get(channel_id)
         channel = getattr(message, "channel", None)
