@@ -9,6 +9,7 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - **Stability Batch B — Phase 4 (Bridge Resilience)**: retry non-stream aman (`_is_safe_nonstream_retry` + rekonsiliasi balasan tersimpan via baseline message id, anti pesan dobel), POST `/messages` tanpa auto-retry, `_generate_retry` hanya retry 429, health terklasifikasi (`core/health.py`: reachable vs ready vs verified), atomic `add_messages` + `Database.transaction()` (BEGIN IMMEDIATE + write lock), stream queue bounded + cancel task saat client disconnect, `/v1/health` membedakan `status`/`ready`/`verified`/`browser_started`.
 - **Stability Batch B — Phase 5 (Observability & Performance)**: `check_health` mem-parse `ready`/`verified`/`browser_started` (top-level + backend fallback), state runtime baru `crashed`/`recovery`/`bridge_unavailable` + pemetaan overall, label GUI baru, log queue native dibatasi (drop terlama), monitor Tkinter: status/poll/health/stop dipindah ke worker thread + `root.after` (main thread bebas blocking), guard worker status & health in-flight, shutdown stop_all async.
 - **§4.1 Secret scanning di CI**: `tools/scan_secrets.py` (regex token Discord/Bearer, skip jalur runtime/sensitif) + workflow `.github/workflows/secret-scan.yml` (gitleaks, scanner repo, `pip-audit`); `git ls-files` diverifikasi bersih dari file sensitif.
+- **§3.3 Character template generator**: `tools/gen_character.py` (arketipe tsundere/yandere/kuudere/dandere, sanitasi nama, scaffold overlay + trigger idempoten, `--force`).
 
 ---
 
@@ -70,12 +71,6 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - Default **offline**: bandingkan hasil dengan snapshot; mode live di-hidden di balik `RUN_LIVE_GOLDEN=1` agar tidak menggantikan test cepat.
 - Simpan seed/temperature bila bridge mendukung; laporan drift berupa diff ringkas bila model berubah.
 - Test: deteksi perubahan satu kata, skip otomatis bila env belum diset.
-
-### 3.3 Character template generator
-- `tools/gen_character.py` → `python -m tools.gen_character --name "X" --archetype tsundere`.
-- Scaffold: `behaviour/CharacterPrompt/X.txt` dari preset arketipe, baris trigger di `behaviour/Trigger.txt`, dan catatan bahwa `.png`/`.token` tetap disiapkan manual.
-- Idempoten: tidak menimpa file ada kecuali `--force`; daftar arketipe (tsundere, yandere, kuudere, dandere) di satu tabel.
-- Test: generated content, no-overwrite, nama file sanitized.
 
 ---
 
