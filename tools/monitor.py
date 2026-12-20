@@ -26,6 +26,7 @@ from core.config import (  # noqa: E402
     PERCHANCE_BEARER_TOKEN,
 )
 from core.nudge_settings import (  # noqa: E402
+    GROUP_PROACTIVE_ENABLED,
     NudgeSettings,
     NudgeSettingsStore,
     SCENE_EVENT_FREQUENCY_CHANCE,
@@ -778,7 +779,17 @@ class BotMonitorGUI:
             self._toggle_nudge_enabled,
             variant="success",
         )
-        self.nudge_toggle_btn.pack(anchor="w", pady=(0, 12))
+        self.nudge_toggle_btn.pack(anchor="w", pady=(0, 4))
+
+        self.nudge_active_indicator = tk.Label(
+            inner,
+            text="",
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 9, "bold"),
+            anchor="w",
+        )
+        self.nudge_active_indicator.pack(anchor="w", pady=(0, 10))
 
         # ---- 3. Talkativeness (6 kartu pilih + input kustom kondisional) ----
         talk_section = tk.Frame(inner, bg=PALETTE["surface"])
@@ -1184,6 +1195,7 @@ class BotMonitorGUI:
         )
         self.nudge_toggle_btn.configure(text=enabled_label)
         self._set_nudge_status(f"Pengaturan channel {channel_id} dimuat.", "muted")
+        self._refresh_nudge_status_indicator(channel_id)
         self._refresh_nudge_override_indicator(channel_id)
 
     def _refresh_nudge_override_indicator(self, channel_id: int) -> None:
@@ -1195,6 +1207,93 @@ class BotMonitorGUI:
             self.nudge_override_indicator.configure(
                 text="Menginherit konfigurasi .env"
             )
+
+    def _refresh_nudge_status_indicator(self, channel_id: int) -> None:
+        """Sinkronkan indikator status Nudge dengan konfigurasi sebenarnya.
+
+        Menampilkan:
+        - DIBLOKIR GLOBAL (peringatan) bila GROUP_PROACTIVE_ENABLED OFF.
+        - ● AKTIF (hijau) bila channel enabled + global ON.
+        - ● NONAKTIF (merah/abu-abu) bila channel disabled + global ON.
+
+        Sinkronkan teks tombol, variant tombol, dan teks status singkat.
+        """
+        settings = self.nudge_store.get(channel_id)
+
+        if not GROUP_PROACTIVE_ENABLED:
+            self.nudge_active_indicator.configure(
+                text="● DIBLOKIR GLOBAL", fg=PALETTE["warning"]
+            )
+            self.nudge_status_var.set(
+                "Nudge diblokir oleh pengaturan global .env."
+            )
+            # Tombol tetap menunjukkan preferensi per-channel, namun efektifnya off.
+            if settings.enabled:
+                self.nudge_toggle_btn.configure(text="🔕 Matikan Nudge")
+                self._apply_button_variant(self.nudge_toggle_btn, "danger")
+            else:
+                self.nudge_toggle_btn.configure(text="🔔 Nyalakan Nudge")
+                self._apply_button_variant(self.nudge_toggle_btn, "success")
+            return
+
+        if settings.enabled:
+            self.nudge_active_indicator.configure(
+                text="● AKTIF", fg=PALETTE["success"]
+            )
+            self.nudge_status_var.set("Interaksi otomatis diizinkan.")
+            self.nudge_toggle_btn.configure(text="🔕 Matikan Nudge")
+            self._apply_button_variant(self.nudge_toggle_btn, "danger")
+        else:
+            self.nudge_active_indicator.configure(
+                text="● NONAKTIF", fg=PALETTE["danger"]
+            )
+            self.nudge_status_var.set(
+                "Karakter tidak akan memulai interaksi otomatis."
+            )
+            self.nudge_toggle_btn.configure(text="🔔 Nyalakan Nudge")
+            self._apply_button_variant(self.nudge_toggle_btn, "success")
+
+    def _apply_button_variant(
+        self, button: tk.Button, variant: str
+    ) -> None:
+        """Terapkan warna tombol sesuai variant (secondary/primary/danger/success)."""
+        styles = {
+            "primary": (
+                PALETTE["accent"],
+                PALETTE["white"],
+                PALETTE["accent_hover"],
+                PALETTE["accent"],
+            ),
+            "secondary": (
+                PALETTE["surface_alt"],
+                PALETTE["text"],
+                PALETTE["accent_hover"],
+                PALETTE["border"],
+            ),
+            "danger": (
+                PALETTE["danger"],
+                PALETTE["white"],
+                PALETTE["danger_hover"],
+                PALETTE["danger"],
+            ),
+            "success": (
+                PALETTE["success"],
+                PALETTE["white"],
+                PALETTE["accent_hover"],
+                PALETTE["success"],
+            ),
+        }
+        bg, fg, active, highlight = styles.get(
+            variant, styles["secondary"]
+        )
+        button.configure(
+            bg=bg,
+            fg=fg,
+            activebackground=active,
+            activeforeground=fg,
+            highlightbackground=highlight,
+            highlightcolor=highlight,
+        )
 
     def _toggle_nudge_enabled(self) -> None:
         channel_id = self._current_channel_id()
@@ -1214,6 +1313,7 @@ class BotMonitorGUI:
             f"Nudge {'diaktifkan' if settings.enabled else 'dinonaktifkan'} untuk channel {channel_id}.",
             "success",
         )
+        self._refresh_nudge_status_indicator(channel_id)
 
     def _save_nudge_settings(self) -> None:
         channel_id = self._current_channel_id()
@@ -1303,6 +1403,7 @@ class BotMonitorGUI:
         )
         self.nudge_toggle_btn.configure(text=enabled_label)
         self._set_nudge_status(f"Channel {channel_id} kembali ke default .env.", "muted")
+        self._refresh_nudge_status_indicator(channel_id)
         self._refresh_nudge_override_indicator(channel_id)
 
     def _on_talkativeness_changed(self, value: str) -> None:

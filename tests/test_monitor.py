@@ -324,3 +324,99 @@ def test_roleplay_page_responsive_on_configure(monkeypatch, tmp_path):
         assert gui.roleplay_page.winfo_children()
     finally:
         root.destroy()
+
+
+def test_nudge_status_indicator_sinkron_dengan_enabled(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        gui.nudge_channel_var.set("11111")
+        settings = gui.nudge_store.get(11111)
+        settings.enabled = True
+        gui.nudge_store.set(11111, settings)
+        gui._refresh_nudge_status_indicator(11111)
+
+        assert "AKTIF" in gui.nudge_active_indicator.cget("text")
+        assert gui.nudge_active_indicator.cget("fg") == monitor.PALETTE["success"]
+        assert "Interaksi otomatis diizinkan" in gui.nudge_status_var.get()
+        assert "Matikan Nudge" in gui.nudge_toggle_btn.cget("text")
+
+        settings.enabled = False
+        gui.nudge_store.set(11111, settings)
+        gui._refresh_nudge_status_indicator(11111)
+
+        assert "NONAKTIF" in gui.nudge_active_indicator.cget("text")
+        assert gui.nudge_active_indicator.cget("fg") in (
+            monitor.PALETTE["danger"],
+            monitor.PALETTE["muted"],
+        )
+        assert "tidak akan memulai interaksi otomatis" in gui.nudge_status_var.get()
+        assert "Nyalakan Nudge" in gui.nudge_toggle_btn.cget("text")
+    finally:
+        root.destroy()
+
+
+def test_nudge_status_indicator_global_blokir(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    monkeypatch.setattr(monitor, "GROUP_PROACTIVE_ENABLED", False)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        gui.nudge_channel_var.set("11111")
+        settings = gui.nudge_store.get(11111)
+        settings.enabled = True
+        gui.nudge_store.set(11111, settings)
+        gui._refresh_nudge_status_indicator(11111)
+
+        assert "DIBLOKIR GLOBAL" in gui.nudge_active_indicator.cget("text")
+    finally:
+        root.destroy()
+
+
+def test_nudge_status_indicator_via_handlers(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        gui.nudge_channel_var.set("11111")
+
+        # Load: default enabled True (GROUP_PROACTIVE_ENABLED default True) → AKTIF
+        gui._load_nudge_settings()
+        assert "AKTIF" in gui.nudge_active_indicator.cget("text")
+        assert "Matikan Nudge" in gui.nudge_toggle_btn.cget("text")
+        assert "Interaksi otomatis diizinkan" in gui.nudge_status_var.get()
+
+        # Toggle OFF → NONAKTIF, tombol Nyalakan Nudge
+        gui._toggle_nudge_enabled()
+        assert "NONAKTIF" in gui.nudge_active_indicator.cget("text")
+        assert "Nyalakan Nudge" in gui.nudge_toggle_btn.cget("text")
+        assert "tidak akan memulai interaksi otomatis" in gui.nudge_status_var.get()
+
+        # Toggle ON → AKTIF
+        gui._toggle_nudge_enabled()
+        assert "AKTIF" in gui.nudge_active_indicator.cget("text")
+        assert "Matikan Nudge" in gui.nudge_toggle_btn.cget("text")
+
+        # Load lagi setelah diubah store → sinkron
+        settings = gui.nudge_store.get(11111)
+        settings.enabled = False
+        gui.nudge_store.set(11111, settings)
+        gui._load_nudge_settings()
+        assert "NONAKTIF" in gui.nudge_active_indicator.cget("text")
+
+        # Reset ke default → kembali AKTIF
+        gui._reset_nudge_settings()
+        assert "AKTIF" in gui.nudge_active_indicator.cget("text")
+        assert "Matikan Nudge" in gui.nudge_toggle_btn.cget("text")
+    finally:
+        root.destroy()
