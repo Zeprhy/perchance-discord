@@ -567,6 +567,20 @@ class BotMonitorGUI:
         )
         submenu_cards.pack(fill=tk.X)
 
+        # ---- Indikator perubahan belum disimpan ----
+        self.roleplay_dirty_var = tk.BooleanVar(value=False)
+        self._dialog_dirty = False
+        self._nudge_dirty = False
+        self.roleplay_dirty_label = tk.Label(
+            top,
+            text="",
+            bg=PALETTE["bg"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 8, "bold"),
+            anchor="w",
+        )
+        self.roleplay_dirty_label.pack(fill=tk.X, padx=28, pady=(0, 8))
+
         # ---- Konten scrollable; hanya panel submenu aktif yang di-pack ----
         body = tk.Frame(page, bg=PALETTE["bg"])
         body.pack(fill=tk.BOTH, expand=True)
@@ -683,6 +697,17 @@ class BotMonitorGUI:
         _sync_wraplength()
 
         self._build_nudge_card(self.roleplay_nudge_panel)
+
+        # Lacak perubahan form agar indikator "belum disimpan" akurat.
+        self.dialogue_length_var.trace_add("write", self._mark_dialog_dirty)
+        for var in (
+            self.nudge_talkativeness_var,
+            self.nudge_talkativeness_custom_var,
+            self.nudge_freq_var,
+            *self.nudge_bool_vars.values(),
+            *self.nudge_adv_vars.values(),
+        ):
+            var.trace_add("write", self._mark_nudge_dirty)
 
         return page
 
@@ -1218,6 +1243,8 @@ class BotMonitorGUI:
         self._set_nudge_status(f"Pengaturan channel {channel_id} dimuat.", "muted")
         self._refresh_nudge_status_indicator(channel_id)
         self._refresh_nudge_override_indicator(channel_id)
+        self._nudge_dirty = False
+        self._refresh_roleplay_dirty_label()
 
     def _refresh_nudge_override_indicator(self, channel_id: int) -> None:
         """Perbarui indikator apakah channel punya override atau mewarisi .env."""
@@ -1398,6 +1425,8 @@ class BotMonitorGUI:
         self._set_nudge_status(
             f"Pengaturan Nudge channel {channel_id} tersimpan.", "success"
         )
+        self._nudge_dirty = False
+        self._refresh_roleplay_dirty_label()
 
     def _reset_nudge_settings(self) -> None:
         channel_id = self._current_channel_id()
@@ -1423,6 +1452,8 @@ class BotMonitorGUI:
         self._set_nudge_status(f"Channel {channel_id} kembali ke default .env.", "muted")
         self._refresh_nudge_status_indicator(channel_id)
         self._refresh_nudge_override_indicator(channel_id)
+        self._nudge_dirty = False
+        self._refresh_roleplay_dirty_label()
 
     def _on_talkativeness_changed(self, value: str) -> None:
         self.nudge_talkativeness_var.set(value)
@@ -1474,6 +1505,24 @@ class BotMonitorGUI:
             self.nudge_adv_toggle_btn.configure(text="▼  Sembunyikan Lanjutan")
             self.nudge_adv_expanded.set(True)
 
+    def _refresh_roleplay_dirty_label(self) -> None:
+        dirty = self._dialog_dirty or self._nudge_dirty
+        self.roleplay_dirty_var.set(dirty)
+        if dirty:
+            self.roleplay_dirty_label.configure(
+                text="● Perubahan belum disimpan", fg=PALETTE["warning"]
+            )
+        else:
+            self.roleplay_dirty_label.configure(text="", fg=PALETTE["muted"])
+
+    def _mark_dialog_dirty(self, *_args: object) -> None:
+        self._dialog_dirty = True
+        self._refresh_roleplay_dirty_label()
+
+    def _mark_nudge_dirty(self, *_args: object) -> None:
+        self._nudge_dirty = True
+        self._refresh_roleplay_dirty_label()
+
     def _on_roleplay_submenu_changed(self, value: Optional[str] = None) -> None:
         """Tampilkan panel submenu yang dipilih; panel lain disembunyikan.
 
@@ -1495,6 +1544,8 @@ class BotMonitorGUI:
     def show_roleplay_page(self) -> None:
         self.dialogue_length_var.set(get_dialogue_length())
         self._refresh_length_chips()
+        self._dialog_dirty = False
+        self._refresh_roleplay_dirty_label()
         self.roleplay_status_var.set("")
         self._on_roleplay_submenu_changed()
         self.roleplay_page.tkraise()
@@ -1538,6 +1589,8 @@ class BotMonitorGUI:
             return
         self.dialogue_length_var.set(value)
         self._refresh_length_chips()
+        self._dialog_dirty = False
+        self._refresh_roleplay_dirty_label()
         label = DIALOGUE_LENGTH_LABELS.get(value, value).lower()
         self.roleplay_status_var.set(
             f"✓ Tersimpan. Dialog {label} dipakai pada balasan RP berikutnya."

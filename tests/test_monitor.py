@@ -243,6 +243,60 @@ def test_roleplay_submenu_switch_does_not_duplicate_widgets(monkeypatch, tmp_pat
         root.destroy()
 
 
+def test_roleplay_submenu_preserves_values(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        gui.dialogue_length_var.set("long")
+        gui.roleplay_submenu_var.set("nudge")
+        gui._on_roleplay_submenu_changed()
+        gui.roleplay_submenu_var.set("dialog")
+        gui._on_roleplay_submenu_changed()
+        assert gui.dialogue_length_var.get() == "long"
+    finally:
+        root.destroy()
+
+
+def test_roleplay_dirty_indicator_tracks_unsaved_changes(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        assert gui.roleplay_dirty_label.cget("text") == ""
+
+        # Ubah nudge → indikator menandai belum disimpan.
+        gui.nudge_talkativeness_var.set("talkative")
+        assert "belum disimpan" in gui.roleplay_dirty_label.cget("text").lower()
+
+        # Simpan nudge → indikator bersih.
+        gui.nudge_channel_var.set("11111")
+        gui._save_nudge_settings()
+        assert gui.roleplay_dirty_label.cget("text") == ""
+
+        # Ubah dialog → indikator menandai lagi.
+        gui.dialogue_length_var.set("long")
+        assert "belum disimpan" in gui.roleplay_dirty_label.cget("text").lower()
+
+        # Simpan dialog → bersih.
+        gui.save_roleplay_settings()
+        assert gui.roleplay_dirty_label.cget("text") == ""
+
+        # Reset nudge → bersih (override dibuang).
+        gui.nudge_talkativeness_var.set("silent")
+        assert "belum disimpan" in gui.roleplay_dirty_label.cget("text").lower()
+        gui._reset_nudge_settings()
+        assert gui.roleplay_dirty_label.cget("text") == ""
+    finally:
+        root.destroy()
+
+
 def test_nudge_channel_config_renders_with_indicator(monkeypatch, tmp_path):
     from tools import monitor
 
