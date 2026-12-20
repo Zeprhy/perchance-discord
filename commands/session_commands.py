@@ -16,6 +16,7 @@ from core.rpg_state import (
     format_trust_jealousy,
     format_world_state,
 )
+from core.memory import memory_topic_count
 from core.prompts import save_user_persona
 from ui.formatter import embed_color_for_session, get_embed_color
 from ui.help import build_help_embed
@@ -210,12 +211,16 @@ async def handle_profile(
     embed.add_field(
         name="World State", value=format_world_state(state.get("world_state")), inline=False
     )
-    embed.add_field(
-        name="Memori AI",
-        value=(memory_text[:400] + "..." if len(memory_text) > 400 else memory_text)
-        or "*(belum ada memori)*",
-        inline=False,
+    memory_preview = (
+        memory_text[:400] + "..." if len(memory_text) > 400 else memory_text
+    ) or "*(belum ada memori)*"
+    topic_count = memory_topic_count(memory_text) if memory_text else 0
+    memory_value = (
+        f"{topic_count} topik · {memory_preview}"
+        if topic_count > 0
+        else memory_preview
     )
+    embed.add_field(name="Memori AI", value=memory_value, inline=False)
 
     file = discord.File(bot.png_path, filename="char.png")
     embed.set_thumbnail(url="attachment://char.png")

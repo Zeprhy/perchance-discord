@@ -305,6 +305,13 @@ class CharacterBot(discord.Client):
                 continuity_warning = warn_fn(self.group) if callable(warn_fn) else ""
                 overlay_fn = getattr(self.session, "character_prompt", None)
                 overlay = overlay_fn(user_name) if callable(overlay_fn) else ""
+                memory_context = ""
+                memory_fn = getattr(self.session, "memory_context", None)
+                if callable(memory_fn):
+                    try:
+                        memory_context = await memory_fn() or ""
+                    except Exception:
+                        memory_context = ""
                 vn_enabled = is_vn_enabled()
                 extra_parts = [
                     part.strip()
@@ -312,6 +319,7 @@ class CharacterBot(discord.Client):
                         roleplay_context,
                         continuity_warning,
                         overlay,
+                        memory_context,
                         dialogue_length_instruction(),
                         VN_INSTRUCTION if vn_enabled else "",
                         prompt,
@@ -435,6 +443,13 @@ class CharacterBot(discord.Client):
                     overlay_fn = getattr(self.session, "character_prompt", None)
                     if callable(overlay_fn):
                         character_overlay = overlay_fn(user_name) or ""
+                    memory_context = ""
+                    memory_fn = getattr(self.session, "memory_context", None)
+                    if callable(memory_fn):
+                        try:
+                            memory_context = await memory_fn() or ""
+                        except Exception:
+                            memory_context = ""
                     vn_enabled = format_rp and is_vn_enabled()
                     dialogue_instruction = (
                         dialogue_length_instruction() if format_rp else ""
@@ -446,6 +461,7 @@ class CharacterBot(discord.Client):
                             roleplay_context,
                             continuity_warning,
                             character_overlay,
+                            memory_context,
                             dialogue_instruction,
                             VN_INSTRUCTION if vn_enabled else "",
                         )

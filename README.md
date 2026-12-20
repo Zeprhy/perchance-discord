@@ -313,6 +313,10 @@ Atau jalankan `pytest` langsung dari root proyek.
 - Endpoint memori bridge yang dipakai adalah `PATCH /v1/chats/{id}` (field `memory`),
   karena `PUT /v1/chats/{id}/memory` bridge membaca query parameter sehingga JSON body
   menghasilkan 422.
+- Memori jangka panjang dinormalisasi menjadi blok `[TOPIC: nama] ... [/TOPIC]`
+  (`core/memory.py`); memori lama tanpa topik otomatis masuk topik `Umum`. Konteks
+  memori disuntik ke generate dengan anggaran 70% dari `MAX_MEMORY_CHARS`, dan
+  `!profile` menampilkan jumlah topik.
 - Gambar memakai `POST /v1/chats/{id}/images` dengan `as_message=false` agar tidak
   mengotori riwayat percakapan RP.
 - Persona, trigger, dan `ui/style.txt` di-cache berdasarkan mtime file sehingga tidak

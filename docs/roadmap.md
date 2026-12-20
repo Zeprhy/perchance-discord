@@ -11,20 +11,11 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - **§4.1 Secret scanning di CI**: `tools/scan_secrets.py` (regex token Discord/Bearer, skip jalur runtime/sensitif) + workflow `.github/workflows/secret-scan.yml` (gitleaks, scanner repo, `pip-audit`); `git ls-files` diverifikasi bersih dari file sensitif.
 - **§3.3 Character template generator**: `tools/gen_character.py` (arketipe tsundere/yandere/kuudere/dandere, sanitasi nama, scaffold overlay + trigger idempoten, `--force`).
 - **§3.1 Prompt Playground (CLI)**: `tools/prompt_playground.py` (`build_prompt_bundle`/`render_bundle`, `--dry-run` tanpa bridge, `--send` dengan konfirmasi).
+- **§1.1 Memory summarization berbasis topik**: `core/memory.py` (blok `[TOPIC: ...]`, migrasi legacy ke `Umum`, anggaran karakter, merge idempoten) + integrasi `summarize_memory`/`memory_context`, konteks memori di generate, jumlah topik di `!profile`.
 
 ---
 
 ## 1. Peningkatan Kualitas RP (Prompt & Logika)
-
-### 1.1 Memory summarization berbasis topik
-**Kondisi saat ini:** `core/config.py` → `CHAT_SETTINGS` memakai `auto_memory=True`, `auto_memory_every=24`, `MAX_MEMORY_CHARS=6000`. Ringkasan linier via `POST /v1/chats/{id}/memory/summarize` (`core/bridge_client.py: ambil_dan_ringkas_memori`).
-
-**Rencana:**
-- Modul baru `core/memory.py`: parsing memori menjadi blok `[TOPIC: nama] ... [/TOPIC]` dengan fallback ke memori lama yang tidak berstruktur (migrasi tanpa reset).
-- Saat ringkasan otomatis ke-24 (dan manual `!sleep`/`!sweep`), kelompokkan entri baru ke topik yang sudah ada atau buat topik baru; topik lama yang jarang dipakai dikompresi, bukan dihapus mentah-mentah.
-- Anggaran `MAX_MEMORY_CHARS` dibagi: ringkasan topik + ekor percakapan terbaru (mis. 70/30) agar detail terakhir tidak hilang.
-- Ekspos `format_memory_context()` untuk disuntik ke `extra_instruction`; `!profile` menampilkan jumlah topik.
-- Test: fixture memori panjang, idempotensi summarization, batas karakter, backward compatibility.
 
 ### 1.2 Emotional State Machine eksplisit
 **Kondisi saat ini:** `core/rpg_state.py` berisi konstanta (`MOODS`, `ENERGY_*`, `TRUST_*`, `JEALOUSY_*`) dan tabel delta aksi (`ACTION_MOODS`, `ACTION_TRUST_DELTAS`, `MENTION_JEALOUSY_DELTA=15`), diterapkan scattered di `commands/actions.py` dan `core/group.py`.
