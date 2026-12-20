@@ -1190,10 +1190,6 @@ class BotMonitorGUI:
         self.nudge_adv_vars[
             "min_scene_event_interval"
         ].set(str(settings.min_scene_event_interval))
-        enabled_label = (
-            "🔕 Matikan Nudge" if settings.enabled else "🔔 Nyalakan Nudge"
-        )
-        self.nudge_toggle_btn.configure(text=enabled_label)
         self._set_nudge_status(f"Pengaturan channel {channel_id} dimuat.", "muted")
         self._refresh_nudge_status_indicator(channel_id)
         self._refresh_nudge_override_indicator(channel_id)
@@ -1305,10 +1301,6 @@ class BotMonitorGUI:
         settings = self.nudge_store.get(channel_id)
         settings.enabled = not settings.enabled
         self.nudge_store.set(channel_id, settings)
-        enabled_label = (
-            "🔕 Matikan Nudge" if settings.enabled else "🔔 Nyalakan Nudge"
-        )
-        self.nudge_toggle_btn.configure(text=enabled_label)
         self._set_nudge_status(
             f"Nudge {'diaktifkan' if settings.enabled else 'dinonaktifkan'} untuk channel {channel_id}.",
             "success",
@@ -1398,10 +1390,6 @@ class BotMonitorGUI:
         self.nudge_adv_vars[
             "min_scene_event_interval"
         ].set(str(settings.min_scene_event_interval))
-        enabled_label = (
-            "🔕 Matikan Nudge" if settings.enabled else "🔔 Nyalakan Nudge"
-        )
-        self.nudge_toggle_btn.configure(text=enabled_label)
         self._set_nudge_status(f"Channel {channel_id} kembali ke default .env.", "muted")
         self._refresh_nudge_status_indicator(channel_id)
         self._refresh_nudge_override_indicator(channel_id)
