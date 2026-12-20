@@ -271,3 +271,81 @@ async def handle_lang_command(
     await message.reply(
         f"✅ Bahasa balasan diubah ke **{LANGUAGE_LABELS[normalized]}** (`{normalized}`)."
     )
+
+
+async def handle_event_command(
+    bot: Any,
+    message: Any,
+    arg: str,
+    user_name: str,
+    user_persona: str,
+) -> None:
+    """Tampilkan, tambah, atau memicu event adegan bersama per channel.
+
+    - Tanpa argumen / `list` / `lihat`: tampilkan konteks scene saat ini.
+    - `random` / `acak`: memicu event adegan acak lalu minta reaksi karakter.
+    - Lainnya: tambah event manual dengan deskripsi yang diberikan.
+    """
+    group = getattr(bot, "group", None)
+    scene_fn = getattr(group, "scene_context", None) if group is not None else None
+    push_fn = getattr(group, "push_scene_event", None) if group is not None else None
+    trigger_fn = (
+        getattr(group, "trigger_random_scene_event", None)
+        if group is not None
+        else None
+    )
+
+    if group is None or scene_fn is None:
+        await message.reply("*Adegan belum tersedia.*")
+        return
+
+    text = (arg or "").strip()
+    lower = text.lower()
+
+    if not text or lower in {"list", "lihat", "tampilkan"}:
+        context = ""
+        try:
+            context = scene_fn(message.channel) or ""
+        except Exception:
+            context = ""
+        if context:
+            await message.reply(context)
+        else:
+            await message.reply("*Belum ada event adegan.*")
+        return
+
+    if lower in {"random", "acak"}:
+        if trigger_fn is None:
+            await message.reply("*Event adegan acak tidak tersedia.*")
+            return
+        try:
+            event = trigger_fn(message.channel)
+        except Exception:
+            event = None
+        if event is None:
+            await message.reply("*Gagal memicu event adegan acak.*")
+            return
+        await bot.kirim_dan_balas(
+            message,
+            f"[EVENT ADEGAN: {event.description}. Reaksi natural sebagai karakter pada event ini.]",
+            user_name,
+            user_persona,
+        )
+        return
+
+    if not text:
+        await message.reply("*Deskripsi event tidak boleh kosong.*")
+        return
+    if push_fn is None:
+        await message.reply("*Event adegan tidak tersedia.*")
+        return
+    event = push_fn(message.channel, text, kind="manual")
+    if event is None:
+        await message.reply("*Deskripsi event tidak valid.*")
+        return
+    await bot.kirim_dan_balas(
+        message,
+        f"[EVENT ADEGAN: {event.description}. Reaksi natural sebagai karakter pada event ini.]",
+        user_name,
+        user_persona,
+    )

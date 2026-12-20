@@ -28,7 +28,8 @@ def build_help_embed() -> discord.Embed:
         name="💬 Chat",
         value=(
             "**`!ooc <tanya>`** — Ngobrol di luar karakter (Out Of Character)\n"
-            "**`!scene <latar>`** — Ubah lokasi & suasana cerita\n"
+            "**`!scene <lokasi | waktu | suasana>`** — Ubah/tampilkan scene adegan bersama per channel\n"
+            "**`!event [random|<deskripsi>]`** — Tampilkan atau memicu event adegan bersama (karakter bereaksi)\n"
             "**`!timeskip <waktu>`** — Lompat waktu cerita (misal: besok pagi)\n"
             "**`!schedule [list|add|apply|remove]`** (alias **`!calendar`**) — "
             "Kelola jadwal/event cerita dan terapkan ke world_state\n"
@@ -101,7 +102,7 @@ def build_help_embed() -> discord.Embed:
             "dan `!sleep`.\n"
             "**Trust & Cemburu:** naik/turun dari aksi; cemburu terpicu saat kamu menyebut "
             "karakter lain.\n"
-            "**World State:** `!scene` (lokasi & suasana) dan `!timeskip` (waktu).\n"
+            "**World State:** `!scene` (lokasi, waktu, dan suasana adegan bersama per channel) dan `!timeskip` (waktu).\n"
             "**`!clear`** mereset seluruh status; **`!sweep`** dan **`!reset`** "
             "mempertahankannya."
         ),
