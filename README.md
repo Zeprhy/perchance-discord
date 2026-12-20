@@ -266,8 +266,11 @@ di-ignore git.
   `{{char}}` dan `{{user}}` diproses seperti prompt lain.
 - Bila baris non-kosong pertama berisi `[OVERRIDE]`, isi file menggantikan global prompt
   untuk karakter tersebut.
-- Prioritas perakitan: instruksi mode/runtime (panjang dialog, VN, `!tod`, dll.) tetap di
-  atas, lalu overlay karakter, lalu konteks roleplay/global.
+- Prioritas perakitan: instruksi mode/runtime (bahasa, panjang dialog, VN, `!tod`, dll.) tetap
+  di atas, lalu overlay karakter, lalu konteks roleplay/global.
+- Aturan bahasa di prompt global memakai placeholder `{{language_rules}}`; prompt lokal lama
+  yang masih berisi blok `[Language Rules - CRITICAL]` hardcoded otomatis ditimpa aturan
+  bahasa runtime (`!lang`) saat dimuat.
 - File di-cache berdasarkan mtime; edit langsung berlaku tanpa restart. File kosong
   diabaikan.
 
@@ -307,6 +310,22 @@ adegan lewat `!scene`, `!timeskip`, `!outfit`, dan `!mode` untuk menghilangkan p
   generate counter, stream token, error, active chars, memory chars). Lindungi dengan
   `ACC_METRICS_TOKEN` di `bridge/.env`; kirim lewat header `X-Metrics-Token: <token>`
   (atau Bearer token terpisah dari `ACC_API_KEY`). Log bridge diatur `ACC_LOG_FORMAT=json|text`.
+
+## Tools Developer
+
+- **Secret scanner**: `python -m tools.scan_secrets .` memindai token Discord/Bearer di repo
+  dan melewati jalur runtime/sensitif (`.env`, `bridge/`, `history/`, `characters/`, `logs/`,
+  `backups/`, dll.); exit `1` bila ada temuan. Workflow CI ada di
+  `.github/workflows/secret-scan.yml`.
+- **Character template generator**:
+  `python -m tools.gen_character --name "Rena Oomiya" --archetype tsundere` membuat overlay
+  `behaviour/CharacterPrompt/<nama>.txt` (arketipe `tsundere`/`yandere`/`kuudere`/`dandere`)
+  dan menambahkan baris trigger secara idempoten; `--force` menimpa overlay. File `.png` dan
+  `.token` karakter tetap disiapkan manual di `characters/`.
+- **Prompt Playground**:
+  `python -m tools.prompt_playground --char Seika --dry-run` merender prompt lengkap tanpa
+  menghubungi bridge; `--send` (dengan konfirmasi, atau `--yes`) mengirim ke bridge.
+  Opsi lain: `--context <file>`, `--user-name`, `--user-persona`, `--message`.
 
 ## Pengujian
 
@@ -355,6 +374,11 @@ dengan rollback otomatis bila gagal. Jadwalkan lewat Task Scheduler/cron, misaln
   (`core/memory.py`); memori lama tanpa topik otomatis masuk topik `Umum`. Konteks
   memori disuntik ke generate dengan anggaran 70% dari `MAX_MEMORY_CHARS`, dan
   `!profile` menampilkan jumlah topik.
+- Emotional state machine (`core/emotion.py`) memproses aksi, giliran, dan tidur sebagai
+  `EmotionEvent` (`apply_event`): mood/trust/cemburu/energi diperbarui eksplisit, energi
+  rendah memprioritaskan mood `Ngantuk`, cemburu/trust meluruh sesuai
+  `EMOTION_JEALOUSY_DECAY_PER_TURN`/`EMOTION_TRUST_DECAY_PER_TURN`, dan inisiatif proaktif
+  hanya siap bila energi memenuhi `EMOTION_PROACTIVE_THRESHOLD`.
 - Gambar memakai `POST /v1/chats/{id}/images` dengan `as_message=false` agar tidak
   mengotori riwayat percakapan RP.
 - Persona, trigger, dan `ui/style.txt` di-cache berdasarkan mtime file sehingga tidak
