@@ -685,8 +685,26 @@ class BotMonitorGUI:
             font=(FONT_FAMILY, 8),
             anchor="w",
             justify="left",
-            wraplength=340,
         ).pack(anchor="w", fill=tk.X, pady=(2, 10))
+
+        self.nudge_desc_label = tk.Label(
+            inner,
+            text="Atur seberapa aktif karakter berinisiatif dan seberapa sering event adegan muncul.",
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+            justify="left",
+        )
+        self.nudge_desc_label.pack(anchor="w", fill=tk.X, pady=(2, 10))
+
+        def _sync_nudge_desc_wraplength(_event=None) -> None:
+            width = inner.winfo_width()
+            if width > 40:
+                self.nudge_desc_label.configure(wraplength=max(250, width - 40))
+
+        inner.bind("<Configure>", _sync_nudge_desc_wraplength, add="+")
+        _sync_nudge_desc_wraplength()
 
         # ---- 1. Channel Configuration ----
         chan_section = tk.Frame(inner, bg=PALETTE["surface"])
