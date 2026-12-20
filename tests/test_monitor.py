@@ -213,6 +213,36 @@ def test_roleplay_submenu_switches_visible_panel(monkeypatch, tmp_path):
         root.destroy()
 
 
+def test_roleplay_submenu_switch_does_not_duplicate_widgets(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        assert len(gui.length_buttons) == 3
+        assert len(gui.nudge_bool_vars) == 4
+        assert len(gui.nudge_adv_vars) == 4
+        assert len(gui.roleplay_dialog_panel.winfo_children()) == 1
+        assert len(gui.roleplay_nudge_panel.winfo_children()) == 1
+
+        for _ in range(3):
+            gui.roleplay_submenu_var.set("nudge")
+            gui._on_roleplay_submenu_changed()
+            gui.roleplay_submenu_var.set("dialog")
+            gui._on_roleplay_submenu_changed()
+
+        # Berpindah berulang kali tidak boleh membuat duplikasi widget/handler.
+        assert len(gui.length_buttons) == 3
+        assert len(gui.nudge_bool_vars) == 4
+        assert len(gui.nudge_adv_vars) == 4
+        assert len(gui.roleplay_dialog_panel.winfo_children()) == 1
+        assert len(gui.roleplay_nudge_panel.winfo_children()) == 1
+    finally:
+        root.destroy()
+
+
 def test_nudge_channel_config_renders_with_indicator(monkeypatch, tmp_path):
     from tools import monitor
 
