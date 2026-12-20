@@ -420,3 +420,22 @@ def test_nudge_status_indicator_via_handlers(monkeypatch, tmp_path):
         assert "Matikan Nudge" in gui.nudge_toggle_btn.cget("text")
     finally:
         root.destroy()
+
+
+def test_save_nudge_settings_shows_error_when_store_fails(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        gui.nudge_channel_var.set("11111")
+        monkeypatch.setattr(
+            "os.replace", lambda *a, **k: (_ for _ in ()).throw(OSError("denied"))
+        )
+        gui._save_nudge_settings()
+        status = gui.nudge_status_var.get()
+        assert "gagal" in status.lower(), f"expected failure status, got: {status}"
+    finally:
+        root.destroy()

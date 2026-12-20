@@ -1364,7 +1364,12 @@ class BotMonitorGUI:
         if settings.min_scene_event_interval < 0:
             self._set_nudge_status("Jeda scene event tidak boleh negatif.", "warning")
             return
-        self.nudge_store.set(channel_id, settings)
+        saved = self.nudge_store.set(channel_id, settings)
+        if not saved:
+            self._set_nudge_status(
+                "Gagal menyimpan pengaturan Nudge. Coba lagi nanti.", "danger"
+            )
+            return
         self._set_nudge_status(
             f"Pengaturan Nudge channel {channel_id} tersimpan.", "success"
         )
