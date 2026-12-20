@@ -757,45 +757,70 @@ class BotMonitorGUI:
         )
         self.nudge_toggle_btn.pack(anchor="w", pady=(0, 12))
 
-        # Talkativeness (5 preset + custom 0-100).
-        talk_row = tk.Frame(inner, bg=PALETTE["surface"])
-        talk_row.pack(fill=tk.X, pady=(0, 10))
+        # ---- 3. Talkativeness (6 kartu pilih + input kustom kondisional) ----
+        talk_section = tk.Frame(inner, bg=PALETTE["surface"])
+        talk_section.pack(fill=tk.X, pady=(12, 6))
+
         tk.Label(
-            talk_row,
-            text="Talkativeness:",
+            talk_section,
+            text="Talkativeness",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
             font=(FONT_FAMILY, 10, "bold"),
             anchor="w",
-        ).pack(side=tk.LEFT)
+        ).pack(anchor="w")
+
+        talk_descs = {
+            "silent": "Jarang berinisiatif.",
+            "shy": "Kadang berbicara.",
+            "balanced": "Campuran aktif dan diam.",
+            "talkative": "Cenderung memulai topik.",
+            "very_talkative": "Sering berinisiatif.",
+            "custom": "Nilai 0–100 sesuai keinginan.",
+        }
+        talk_opts = [
+            {"value": value, "label": label, "desc": talk_descs[value]}
+            for value, label in (
+                ("silent", "Diam"),
+                ("shy", "Pemalu"),
+                ("balanced", "Seimbang"),
+                ("talkative", "Aktif"),
+                ("very_talkative", "Sangat Aktif"),
+                ("custom", "Kustom"),
+            )
+        ]
         self.nudge_talkativeness_var = tk.StringVar(value="balanced")
-        talk_opts = list(TALKATIVENESS_PROBABILITY.keys()) + ["custom"]
-        self.nudge_talkativeness_menu = tk.OptionMenu(
-            talk_row,
-            self.nudge_talkativeness_var,
-            *talk_opts,
-            command=self._on_talkativeness_changed,
+        self.nudge_talkativeness_descs = talk_descs
+        self.nudge_talkativeness_segmented = make_segmented_control(
+            talk_section,
+            talk_opts,
+            selected=self.nudge_talkativeness_var.get(),
+            on_select=self._on_talkativeness_changed,
         )
-        self.nudge_talkativeness_menu.configure(
-            font=(FONT_FAMILY, 9, "bold"),
-            bg=PALETTE["surface_alt"],
-            fg=PALETTE["text"],
-            activebackground=PALETTE["accent"],
-            activeforeground=PALETTE["white"],
-            relief="flat",
-            bd=0,
-            highlightthickness=0,
-            width=15,
+        self.nudge_talkativeness_segmented.pack(fill=tk.X, pady=(6, 0))
+        self.nudge_talkativeness_cards = {
+            opt["value"]: card
+            for opt, card in zip(talk_opts, self.nudge_talkativeness_segmented.segmented_cards)
+        }
+
+        self.nudge_talkativeness_desc_label = tk.Label(
+            talk_section,
+            text=talk_descs["balanced"],
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+            justify="left",
         )
-        self.nudge_talkativeness_menu["menu"].configure(
-            bg=PALETTE["surface_alt"],
-            fg=PALETTE["text"],
-            font=(FONT_FAMILY, 9),
-        )
-        self.nudge_talkativeness_menu.pack(side=tk.LEFT, padx=(8, 0), ipady=3)
+        self.nudge_talkativeness_desc_label.pack(anchor="w", pady=(4, 0))
+
+        # Input custom 0–100 (hanya muncul saat "Kustom" dipilih).
         self.nudge_talkativeness_custom_var = tk.StringVar(value="")
+        self.nudge_talkativeness_custom_frame = tk.Frame(
+            talk_section, bg=PALETTE["surface"]
+        )
         self.nudge_talkativeness_custom_entry = tk.Entry(
-            talk_row,
+            self.nudge_talkativeness_custom_frame,
             textvariable=self.nudge_talkativeness_custom_var,
             font=(FONT_FAMILY, 10),
             width=6,
@@ -808,15 +833,18 @@ class BotMonitorGUI:
             highlightbackground=PALETTE["border"],
             highlightcolor=PALETTE["accent"],
         )
-        self.nudge_talkativeness_custom_entry.pack(side=tk.LEFT, padx=(10, 0), ipady=3)
+        self.nudge_talkativeness_custom_entry.pack(side=tk.LEFT, ipady=3)
         tk.Label(
-            talk_row,
+            self.nudge_talkativeness_custom_frame,
             text="(0–100)",
             bg=PALETTE["surface"],
             fg=PALETTE["muted"],
             font=(FONT_FAMILY, 9),
             anchor="w",
         ).pack(side=tk.LEFT, padx=(6, 0))
+        self.nudge_talkativeness_custom_frame.pack_forget()
+
+        self._refresh_nudge_talkativeness_display()
 
         # Frekuensi event adegan.
         freq_row = tk.Frame(inner, bg=PALETTE["surface"])
@@ -1014,6 +1042,7 @@ class BotMonitorGUI:
             )
         else:
             self.nudge_talkativeness_custom_var.set("")
+        self._refresh_nudge_talkativeness_display()
         self.nudge_freq_var.set(settings.scene_event_frequency)
         for key, bvar in self.nudge_bool_vars.items():
             bvar.set(getattr(settings, key))
@@ -1132,6 +1161,7 @@ class BotMonitorGUI:
         settings = self.nudge_store.get(channel_id)
         self.nudge_talkativeness_var.set(settings.talkativeness)
         self.nudge_talkativeness_custom_var.set("")
+        self._refresh_nudge_talkativeness_display()
         self.nudge_freq_var.set(settings.scene_event_frequency)
         for key, bvar in self.nudge_bool_vars.items():
             bvar.set(getattr(settings, key))
@@ -1149,10 +1179,27 @@ class BotMonitorGUI:
         self._refresh_nudge_override_indicator(channel_id)
 
     def _on_talkativeness_changed(self, value: str) -> None:
+        self.nudge_talkativeness_var.set(value)
+        self._refresh_nudge_talkativeness_display()
         if value == "custom":
             self.nudge_talkativeness_custom_entry.focus_set()
+
+    def _refresh_nudge_talkativeness_display(self) -> None:
+        """Sinkronkan sorotan kartu, deskripsi, dan visibilitas input kustom."""
+        value = self.nudge_talkativeness_var.get()
+        for card_value, card in self.nudge_talkativeness_cards.items():
+            active = card_value == value
+            card.configure(
+                bg=PALETTE["accent"] if active else PALETTE["surface_alt"],
+                fg=PALETTE["white"] if active else PALETTE["text"],
+            )
+        self.nudge_talkativeness_desc_label.configure(
+            text=self.nudge_talkativeness_descs.get(value, "")
+        )
+        if value == "custom":
+            self.nudge_talkativeness_custom_frame.pack(fill=tk.X, pady=(8, 0))
         else:
-            self.nudge_talkativeness_custom_var.set("")
+            self.nudge_talkativeness_custom_frame.pack_forget()
 
     def show_dashboard(self) -> None:
         self.dashboard_page.tkraise()

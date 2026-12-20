@@ -213,3 +213,26 @@ def test_nudge_main_toggle_is_compact_and_changes_label(monkeypatch, tmp_path):
         assert gui.nudge_toggle_btn.winfo_width() > 0
     finally:
         root.destroy()
+
+
+def test_nudge_talkativeness_six_cards_and_custom_conditional(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        assert gui.nudge_talkativeness_var.get() in (
+            "silent",
+            "shy",
+            "balanced",
+            "talkative",
+            "very_talkative",
+            "custom",
+        )
+        assert len(gui.nudge_talkativeness_cards) == 6
+        # Input kustom disembunyikan secara default.
+        assert gui.nudge_talkativeness_custom_var.get() == ""
+    finally:
+        root.destroy()
