@@ -27,6 +27,7 @@ from core.config import (
 )
 from core.prompts import load_user_persona
 from core.scene import SceneCoordinator, SceneEvent, SceneState
+from core.nudge_settings import NudgeSettingsStore
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,7 @@ class RPGroupCoordinator:
         scene_events_enabled: Optional[bool] = None,
         scene_event_chance: Optional[float] = None,
         pair_every: Optional[int] = None,
+        nudge_store: Optional[NudgeSettingsStore] = None,
     ) -> None:
         self.scene = scene or SceneCoordinator()
         self._rng = rng if rng is not None else random
@@ -139,6 +141,7 @@ class RPGroupCoordinator:
         self._last_user_message: dict[int, Any] = {}
         self._proactive_cursor = 0
         self._proactive_task: Optional[asyncio.Task[Any]] = None
+        self.nudge_store = nudge_store
 
     @staticmethod
     def _channel_id(channel: Any) -> Any:
@@ -178,6 +181,20 @@ class RPGroupCoordinator:
         if channel is None or not char_id:
             return
         self.scene.add_active(self._channel_id(channel), char_id)
+
+    def apply_nudge_settings(
+        self, channel_id: Any, global_proactive_enabled: Optional[bool] = None
+    ) -> None:
+        """Terapkan pengaturan Nudge per-channel ke coordinator (tanpa loop baru).
+
+        Global .env (GROUP_PROACTIVE_ENABLED=false) adalah master switch:
+        memaksa proactive_enabled = False meskipun per-channel GUI on.
+        """
+        if self.nudge_store is None:
+            return
+        self.nudge_store.apply_to_coordinator(channel_id, self)
+        if global_proactive_enabled is False:
+            self.proactive_enabled = False
 
     def register(self, bot: Any) -> None:
         self._bots[bot.char_id] = bot

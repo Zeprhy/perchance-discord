@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import core.group as group_module
 from core.group import RPGroupCoordinator
+from core.nudge_settings import NudgeSettings, NudgeSettingsStore
 
 
 class FakeAuthor:
@@ -365,3 +366,59 @@ async def test_proactive_percakapan_antar_karakter(monkeypatch):
     prompt = yume.received[0][1]
     assert "REAKSI KARAKTER LAIN" in prompt
     await coordinator.close()
+
+
+class _NudgeFakeStore:
+    def __init__(self, settings: NudgeSettings):
+        self._settings = settings
+
+    def get(self, channel_id):
+        return self._settings
+
+    def set(self, channel_id, settings):
+        self._settings = settings
+
+    def reset(self, channel_id):
+        self._settings = NudgeSettings()
+
+    def apply_to_coordinator(self, channel_id, coordinator):
+        coordinator.proactive_enabled = bool(self._settings.enabled)
+        freq_map = {"rare": 0.10, "occasional": 0.35, "frequent": 0.60, "very_frequent": 0.85}
+        coordinator.scene_event_chance = freq_map.get(
+            self._settings.scene_event_frequency, 0.35
+        )
+        coordinator.pair_every = (
+            3 if self._settings.allow_character_to_character else None
+        )
+        coordinator.proactive_idle_seconds = float(self._settings.idle_seconds)
+        coordinator.proactive_cooldown = float(self._settings.cooldown)
+        coordinator.proactive_max_per_hour = int(self._settings.max_per_hour)
+        coordinator.scene_events_enabled = bool(
+            self._settings.allow_random_scene_events
+        )
+
+
+def test_apply_nudge_settings_sets_coordinator_params():
+    store = _NudgeFakeStore(NudgeSettings(
+        enabled=True, talkativeness="very_talkative",
+        scene_event_frequency="frequent",
+        allow_character_to_character=True,
+        allow_character_to_user=True,
+        allow_solo_activity=True,
+        allow_random_scene_events=True,
+        idle_seconds=120.0, cooldown=200.0, max_per_hour=2,
+    ))
+    group = RPGroupCoordinator(enabled=True, nudge_store=store)
+    group.apply_nudge_settings(12345)
+    assert group.proactive_enabled is True
+    assert group.scene_event_chance == 0.60  # frequent
+    assert group.proactive_idle_seconds == 120.0
+    assert group.proactive_cooldown == 200.0
+    assert group.proactive_max_per_hour == 2
+
+
+def test_global_env_false_forces_proactive_off():
+    store = _NudgeFakeStore(NudgeSettings(enabled=True))
+    group = RPGroupCoordinator(enabled=True, nudge_store=store)
+    group.apply_nudge_settings(12345, global_proactive_enabled=False)
+    assert group.proactive_enabled is False
