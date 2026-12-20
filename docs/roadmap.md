@@ -10,6 +10,7 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - **Stability Batch B — Phase 5 (Observability & Performance)**: `check_health` mem-parse `ready`/`verified`/`browser_started` (top-level + backend fallback), state runtime baru `crashed`/`recovery`/`bridge_unavailable` + pemetaan overall, label GUI baru, log queue native dibatasi (drop terlama), monitor Tkinter: status/poll/health/stop dipindah ke worker thread + `root.after` (main thread bebas blocking), guard worker status & health in-flight, shutdown stop_all async.
 - **§4.1 Secret scanning di CI**: `tools/scan_secrets.py` (regex token Discord/Bearer, skip jalur runtime/sensitif) + workflow `.github/workflows/secret-scan.yml` (gitleaks, scanner repo, `pip-audit`); `git ls-files` diverifikasi bersih dari file sensitif.
 - **§3.3 Character template generator**: `tools/gen_character.py` (arketipe tsundere/yandere/kuudere/dandere, sanitasi nama, scaffold overlay + trigger idempoten, `--force`).
+- **§3.1 Prompt Playground (CLI)**: `tools/prompt_playground.py` (`build_prompt_bundle`/`render_bundle`, `--dry-run` tanpa bridge, `--send` dengan konfirmasi).
 
 ---
 
@@ -59,12 +60,6 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 ---
 
 ## 3. Developer Experience
-
-### 3.1 Prompt Playground (CLI)
-- `tools/prompt_playground.py` dijalankan `python -m tools.prompt_playground --char "Rena Oomiya" --context file.txt [--dry-run]`.
-- Memakai ulang `core.prompts`, `core.config`, state dari `history/`, dan builder `extra_instruction` di `core/session.py`; **tanpa Discord dan tanpa bridge** saat `--dry-run`.
-- Output: global prompt + overlay karakter + konteks state + instruksi akhir; opsi `--send` untuk benar-benar generate (dengan konfirmasi).
-- Test: bundling prompt sesuai urutan prioritas overlay, dry-run tidak memanggil bridge.
 
 ### 3.2 Regression / golden-master suite
 - Folder `tests/golden/` berisi pasangan `case.json` (prompt + context + config) dan `expected.txt`.
