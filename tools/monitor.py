@@ -44,6 +44,7 @@ from tools.monitor_theme import (  # noqa: E402
     apply_theme,
     make_button,
     make_card,
+    make_segmented_control,
 )
 from tools.runtime_base import check_health  # noqa: E402
 from tools.runtime_manager import RuntimeManager  # noqa: E402
@@ -510,8 +511,9 @@ class BotMonitorGUI:
         page = tk.Frame(self.page_host, bg=PALETTE["bg"])
         page.grid_columnconfigure(0, weight=1)
 
+        # ---- Header: tombol Kembali + judul + keterangan ----
         header = tk.Frame(page, bg=PALETTE["bg"])
-        header.pack(fill=tk.X, padx=22, pady=(16, 0))
+        header.pack(fill=tk.X, padx=26, pady=(16, 0))
         make_button(
             header,
             "←  Kembali",
@@ -523,28 +525,35 @@ class BotMonitorGUI:
             anchor="w",
         ).pack(anchor="w")
 
-        tk.Label(
+        title_label = tk.Label(
             page,
             text="Pengaturan Roleplay",
             bg=PALETTE["bg"],
             fg=PALETTE["text"],
             font=(FONT_FAMILY, 20, "bold"),
             anchor="w",
-        ).pack(fill=tk.X, padx=28, pady=(12, 2))
-        tk.Label(
+        )
+        title_label.pack(fill=tk.X, padx=28, pady=(12, 2))
+
+        desc_label = tk.Label(
             page,
             text="Atur panjang dan gaya dialog karakter.",
             bg=PALETTE["bg"],
             fg=PALETTE["muted"],
             font=(FONT_FAMILY, 10),
             anchor="w",
-        ).pack(fill=tk.X, padx=28, pady=(0, 14))
+            justify="left",
+        )
+        desc_label.pack(fill=tk.X, padx=28, pady=(0, 14))
 
+        # ---- Card: Panjang Dialog ----
         card = make_card(page)
         card.pack(fill=tk.X, padx=28, pady=(0, 14))
         inner = tk.Frame(card, bg=PALETTE["surface"])
         inner.pack(fill=tk.X, padx=20, pady=18)
+        inner.grid_columnconfigure(0, weight=1)
 
+        row = 0
         tk.Label(
             inner,
             text="Panjang Dialog",
@@ -552,8 +561,10 @@ class BotMonitorGUI:
             fg=PALETTE["text"],
             font=(FONT_FAMILY, 11, "bold"),
             anchor="w",
-        ).pack(anchor="w")
-        tk.Label(
+        ).grid(row=row, column=0, sticky="ew")
+        row += 1
+
+        section_desc = tk.Label(
             inner,
             text="Pilih seberapa detail balasan RP. Perubahan langsung dipakai pada balasan berikutnya.",
             bg=PALETTE["surface"],
@@ -561,26 +572,28 @@ class BotMonitorGUI:
             font=(FONT_FAMILY, 9),
             anchor="w",
             justify="left",
-            wraplength=360,
-        ).pack(anchor="w", fill=tk.X, pady=(4, 12))
+        )
+        section_desc.grid(row=row, column=0, sticky="ew", pady=(4, 12))
+        row += 1
 
-        chips = tk.Frame(inner, bg=PALETTE["surface"])
-        chips.pack(fill=tk.X)
-        for value in ("short", "medium", "long"):
-            chip = tk.Button(
-                chips,
-                text=DIALOGUE_LENGTH_LABELS[value],
-                command=lambda v=value: self._select_dialogue_length(v),
-                relief="flat",
-                bd=0,
-                highlightthickness=1,
-                cursor="hand2",
-                font=(FONT_FAMILY, 9, "bold"),
-                padx=14,
-                pady=10,
-            )
-            chip.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=4)
-            self.length_buttons[value] = chip
+        options = [
+            {"value": "short", "label": DIALOGUE_LENGTH_LABELS["short"]},
+            {"value": "medium", "label": DIALOGUE_LENGTH_LABELS["medium"]},
+            {"value": "long", "label": DIALOGUE_LENGTH_LABELS["long"]},
+        ]
+        seg = make_segmented_control(
+            inner,
+            options,
+            selected=self.dialogue_length_var.get(),
+            on_select=self._select_dialogue_length,
+        )
+        seg.grid(row=row, column=0, sticky="ew", pady=(0, 14))
+        # Simpan referensi kartu agar _refresh_length_chips dapat menyegarkan sorotan.
+        self.length_buttons = {
+            opt["value"]: card_btn
+            for opt, card_btn in zip(options, seg.segmented_cards)
+        }
+        row += 1
 
         tk.Label(
             inner,
@@ -589,8 +602,10 @@ class BotMonitorGUI:
             fg=PALETTE["muted"],
             font=(FONT_FAMILY, 9, "bold"),
             anchor="w",
-        ).pack(anchor="w", fill=tk.X, pady=(16, 4))
-        tk.Label(
+        ).grid(row=row, column=0, sticky="ew", pady=(16, 4))
+        row += 1
+
+        preview_label = tk.Label(
             inner,
             textvariable=self.dialogue_preview_var,
             bg=PALETTE["surface_alt"],
@@ -598,18 +613,21 @@ class BotMonitorGUI:
             font=(FONT_FAMILY, 10),
             justify="left",
             anchor="w",
-            wraplength=360,
             padx=14,
             pady=12,
-        ).pack(fill=tk.X)
+        )
+        preview_label.grid(row=row, column=0, sticky="ew")
+        row += 1
 
         make_button(
             inner,
             "Simpan Pengaturan",
             self.save_roleplay_settings,
             variant="primary",
-        ).pack(fill=tk.X, pady=(16, 4))
-        tk.Label(
+        ).grid(row=row, column=0, sticky="ew", pady=(16, 4))
+        row += 1
+
+        status_label = tk.Label(
             inner,
             textvariable=self.roleplay_status_var,
             bg=PALETTE["surface"],
@@ -617,19 +635,21 @@ class BotMonitorGUI:
             font=(FONT_FAMILY, 9),
             anchor="w",
             justify="left",
-            wraplength=360,
-        ).pack(fill=tk.X)
+        )
+        status_label.grid(row=row, column=0, sticky="ew")
 
-        tk.Label(
-            page,
-            text="Pengaturan lain seperti gaya bahasa dan intensitas grup akan ditambahkan di sini.",
-            bg=PALETTE["bg"],
-            fg=PALETTE["muted"],
-            font=(FONT_FAMILY, 8),
-            anchor="w",
-            justify="left",
-            wraplength=370,
-        ).pack(fill=tk.X, padx=26, pady=(6, 0))
+        # ---- Dynamic wraplength agar teks tidak terpotong saat jendela di-resize ----
+        def _sync_wraplength(_event=None) -> None:
+            width = page.winfo_width()
+            wrap = max(250, width - 100)
+            for lbl in (desc_label, section_desc, preview_label, status_label):
+                try:
+                    lbl.configure(wraplength=wrap)
+                except tk.TclError:
+                    pass
+
+        page.bind("<Configure>", lambda _e: _sync_wraplength())
+        _sync_wraplength()
 
         self._build_nudge_card(page)
 

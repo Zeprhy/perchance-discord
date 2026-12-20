@@ -162,3 +162,21 @@ def test_segmented_control_highlights_selected_and_calls_callback():
     assert cards[0].cget("bg") != monitor_theme.PALETTE["accent"]
     assert cards[1].cget("bg") == monitor_theme.PALETTE["accent"]
     root.destroy()
+
+
+def test_roleplay_page_dialog_segmented_control_wired(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        assert len(gui.length_buttons) == 3
+        assert set(gui.length_buttons) == {"short", "medium", "long"}
+        for value, btn in gui.length_buttons.items():
+            assert isinstance(btn, tk.Button)
+            assert btn.cget("text") == monitor.DIALOGUE_LENGTH_LABELS[value]
+        assert hasattr(gui, "save_roleplay_settings")
+    finally:
+        root.destroy()
