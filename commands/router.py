@@ -4,6 +4,7 @@ import discord
 
 from commands.actions import handle_action_command
 from commands.images import handle_generate_image, handle_imagine
+from commands.nudge import handle_nudge_command
 from commands.qol import (
     handle_event_command,
     handle_lang_command,
@@ -59,6 +60,7 @@ ALL_COMMANDS = GLOBAL_COMMANDS | {
     "!schedule",
     "!calendar",
     "!event",
+    "!nudge",
 }
 
 
@@ -128,6 +130,8 @@ async def handle_feature_command(
         await handle_schedule_command(bot, message, arg, user_name, user_persona)
     elif cmd == "!event":
         await handle_event_command(bot, message, arg, user_name, user_persona)
+    elif cmd == "!nudge":
+        await handle_nudge_command(bot, message, cmd, arg, user_name, user_persona)
     elif cmd in {"!mind", "!peek"}:
         await handle_mind_command(bot, message, cmd, arg, user_name, user_persona)
     elif cmd == "!text":
