@@ -439,3 +439,12 @@ async def test_generate_balasan_read_timeout_tidak_diretry(monkeypatch):
         await client.tutup()
 
     assert state["generate_calls"] == 1
+
+
+async def test_connection_pool_limits_dan_tutup():
+    client = PerchanceBridgeClient("http://bridge.test", max_connections=7, max_keepalive=3)
+    pool = client.client._transport._pool
+    assert pool._max_connections == 7
+    assert pool._max_keepalive_connections == 3
+    await client.tutup()
+    assert client.client.is_closed

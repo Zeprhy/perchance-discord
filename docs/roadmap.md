@@ -13,18 +13,11 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - **§3.1 Prompt Playground (CLI)**: `tools/prompt_playground.py` (`build_prompt_bundle`/`render_bundle`, `--dry-run` tanpa bridge, `--send` dengan konfirmasi).
 - **§1.1 Memory summarization berbasis topik**: `core/memory.py` (blok `[TOPIC: ...]`, migrasi legacy ke `Umum`, anggaran karakter, merge idempoten) + integrasi `summarize_memory`/`memory_context`, konteks memori di generate, jumlah topik di `!profile`.
 - **§1.2 Emotional State Machine eksplisit**: `core/emotion.py` (`EmotionEvent`, `EmotionalState`, `apply_event`, `is_proactive_ready`, prioritas `Ngantuk` saat energi rendah, decay cemburu/trust) + delegasi `apply_*_effects`/session + env `EMOTION_*`.
+- **§2.1 Bridge connection pool**: `httpx.Limits` eksplisit di `PerchanceBridgeClient` dari env `BRIDGE_MAX_CONNECTIONS`/`BRIDGE_MAX_KEEPALIVE`, koneksi ditutup lewat `tutup()`.
 
 ---
 
 ## 2. Performa & Reliabilitas
-
-### 2.1 Bridge connection pool (sisa dari §2.1 lama)
-**Kondisi saat ini:** retry policy terpusat + anti-pesan-dobel sudah selesai (Batch B). Belum ada `httpx.Limits` eksplisit.
-
-**Rencana:**
-- Tambah `httpx.Limits(max_connections, max_keepalive_connections, keepalive_expiry)` dari env; pastikan satu client dipakai ulang di seluruh bot (`core/app.py`).
-- Config baru: `BRIDGE_MAX_CONNECTIONS`, `BRIDGE_MAX_KEEPALIVE`.
-- Test: limit diterapkan ke client, koneksi dilepas saat `tutup()`.
 
 ### 2.2 Streaming cancellation di sisi klien (sisa dari §2.2 lama)
 **Kondisi saat ini:** server-side stream cancel saat client disconnect sudah selesai (Batch B: cancel task + await + logging). Pembatalan dari sisi bot (tombol Regenerate) belum sampai ke request SSE.

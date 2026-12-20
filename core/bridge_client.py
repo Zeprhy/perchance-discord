@@ -8,7 +8,11 @@ from typing import Any, Awaitable, Callable, Optional, TypeVar
 
 import httpx
 
-from core.config import MAX_MEMORY_CHARS
+from core.config import (
+    BRIDGE_MAX_CONNECTIONS,
+    BRIDGE_MAX_KEEPALIVE,
+    MAX_MEMORY_CHARS,
+)
 from core.correlation import get_correlation_id
 
 logger = logging.getLogger(__name__)
@@ -94,10 +98,28 @@ class PerchanceBridgeClient:
         api_key: str = "",
         timeout: float = 300.0,
         transport: Optional[httpx.AsyncBaseTransport] = None,
+        max_connections: Optional[int] = None,
+        max_keepalive: Optional[int] = None,
     ) -> None:
         headers = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
+
+        resolved_max_connections = (
+            BRIDGE_MAX_CONNECTIONS
+            if max_connections is None
+            else max(1, int(max_connections))
+        )
+        resolved_max_keepalive = (
+            BRIDGE_MAX_KEEPALIVE
+            if max_keepalive is None
+            else max(0, int(max_keepalive))
+        )
+        self._limits = httpx.Limits(
+            max_connections=resolved_max_connections,
+            max_keepalive_connections=resolved_max_keepalive,
+            keepalive_expiry=30.0,
+        )
 
         async def _inject_correlation_id(request: httpx.Request) -> None:
             correlation_id = get_correlation_id()
@@ -106,6 +128,7 @@ class PerchanceBridgeClient:
 
         kwargs: dict[str, Any] = {
             "event_hooks": {"request": [_inject_correlation_id]},
+            "limits": self._limits,
         }
         if transport is not None:
             kwargs["transport"] = transport

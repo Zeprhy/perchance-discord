@@ -173,6 +173,8 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `PERCHANCE_CDP_URL` | `http://127.0.0.1:9222` | CDP browser untuk preflight startup |
 | `PERCHANCE_HTTP_TIMEOUT` | `300` | Timeout request bot ke bridge (detik) |
 | `BRIDGE_STARTUP_WAIT` | `90` | Batas tunggu health bridge saat startup (detik) |
+| `BRIDGE_MAX_CONNECTIONS` | `20` | Batas maksimal koneksi HTTP pool ke bridge (`httpx.Limits`) |
+| `BRIDGE_MAX_KEEPALIVE` | `10` | Batas koneksi keep-alive yang dipertahankan ke bridge |
 | `STREAM_REPLIES` | `true` | Stream balasan via `/generate/stream` dengan preview live |
 | `GROUP_RP_ENABLED` | `true` | Group RP: konteks lintas karakter & reaksi berantai |
 | `GROUP_CHAIN_MAX_DEPTH` | `2` | Batas kedalaman reaksi berantai antar-karakter |

@@ -62,6 +62,8 @@ PERCHANCE_BEARER_TOKEN = env_str("PERCHANCE_BEARER_TOKEN", "")
 PERCHANCE_CDP_URL = env_str("PERCHANCE_CDP_URL", "http://127.0.0.1:9222").rstrip("/")
 HTTP_TIMEOUT_SECONDS = env_float("PERCHANCE_HTTP_TIMEOUT", 300.0)
 BRIDGE_STARTUP_WAIT_SECONDS = env_int("BRIDGE_STARTUP_WAIT", 90)
+BRIDGE_MAX_CONNECTIONS = env_int("BRIDGE_MAX_CONNECTIONS", 20)
+BRIDGE_MAX_KEEPALIVE = env_int("BRIDGE_MAX_KEEPALIVE", 10)
 
 # Streaming balasan via /generate/stream (preview live di Discord lalu diformat).
 STREAM_REPLIES = env_bool("STREAM_REPLIES", True)
