@@ -253,3 +253,115 @@ async def test_proactive_skip_dm_channel_tanpa_guild_dan_default_off(monkeypatch
     assert await coordinator_off.maybe_proactive() is None
     await coordinator.close()
     await coordinator_off.close()
+
+
+class _ReplyBot(FakeBot):
+    async def generate_initiative(self, channel, message, user_name, user_persona, prompt):
+        self.initiatives.append((channel, message, user_name, user_persona, prompt))
+        return f"*menatap {self.card['name']}* Halo, ada apa?"
+
+
+def _solo_setup(monkeypatch, **kwargs):
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    now = [1000.0]
+    coordinator = RPGroupCoordinator(
+        enabled=True,
+        proactive_enabled=True,
+        proactive_idle_seconds=60,
+        proactive_cooldown=0,
+        proactive_max_per_hour=10,
+        proactive_check_interval=1,
+        clock=lambda: now[0],
+        **kwargs,
+    )
+    seika = _ReplyBot("seika", "Seika", 10)
+    coordinator.register(seika)
+    coordinator.bind_user(seika)
+    channel = FakeChannel([])
+    channel.guild = object()
+    message = FakeDiscordMessage(FakeAuthor(99, "Ayu"), "Halo", 1)
+    message.channel = channel
+    coordinator.note_activity(channel, message)
+    return coordinator, now, seika, channel, message
+
+
+async def test_proactive_satu_karakter_berjalan(monkeypatch):
+    coordinator, now, seika, _, _ = _solo_setup(monkeypatch)
+    now[0] += 61
+    assert await coordinator.maybe_proactive() is seika
+    await asyncio.sleep(0)
+    assert len(seika.initiatives) == 1
+    await coordinator.close()
+
+
+async def test_proactive_satu_karakter_di_dm(monkeypatch):
+    coordinator, now, seika, channel, _ = _solo_setup(monkeypatch)
+    channel.guild = None
+    now[0] += 61
+    assert await coordinator.maybe_proactive() is seika
+    await asyncio.sleep(0)
+    assert len(seika.initiatives) == 1
+    await coordinator.close()
+
+
+async def test_proactive_varian_prompt_berotasi(monkeypatch):
+    coordinator, now, seika, _, _ = _solo_setup(monkeypatch)
+    for _ in range(3):
+        now[0] += 61
+        assert await coordinator.maybe_proactive() is seika
+        await asyncio.sleep(0)
+    prompts = [entry[4] for entry in seika.initiatives]
+    assert "INISIATIF KARAKTER" in prompts[0]
+    assert "pesan chat" in prompts[1].lower()
+    assert "lakukan" in prompts[2].lower()
+    await coordinator.close()
+
+
+async def test_proactive_memicu_event_adegan_random(monkeypatch):
+    import random
+
+    coordinator, now, seika, channel, _ = _solo_setup(
+        monkeypatch,
+        rng=random.Random(1),
+        scene_event_chance=1.0,
+    )
+    now[0] += 61
+    await coordinator.maybe_proactive()
+    await asyncio.sleep(0)
+    assert coordinator.scene.get(channel.id).events
+    await coordinator.close()
+
+
+async def test_proactive_percakapan_antar_karakter(monkeypatch):
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    now = [1000.0]
+    coordinator = RPGroupCoordinator(
+        enabled=True,
+        proactive_enabled=True,
+        proactive_idle_seconds=60,
+        proactive_cooldown=0,
+        proactive_max_per_hour=10,
+        clock=lambda: now[0],
+        pair_every=1,
+        scene_events_enabled=False,
+    )
+    seika = _ReplyBot("seika", "Seika", 10)
+    yume = _ReplyBot("yume", "Yumenoki", 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+    channel = FakeChannel([])
+    channel.guild = object()
+    message = FakeDiscordMessage(FakeAuthor(99, "Ayu"), "Halo", 1)
+    message.channel = channel
+    coordinator.note_activity(channel, message)
+    now[0] += 61
+    assert await coordinator.maybe_proactive() is seika
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert "PERCAKAPAN KARAKTER" in seika.initiatives[0][4]
+    assert len(yume.received) == 1
+    prompt = yume.received[0][1]
+    assert "REAKSI KARAKTER LAIN" in prompt
+    await coordinator.close()
