@@ -93,9 +93,22 @@ async def _edit_atau_kirim(
         bot._last_reply_messages[getattr(message.channel, "id", 0)] = sent
 
 
+def _cancel_active_generation(bot: Any) -> None:
+    bridge = getattr(bot, "bridge", None)
+    session = getattr(bot, "session", None)
+    chat_id = getattr(session, "chat_id", None)
+    cancel = getattr(bridge, "cancel_active", None)
+    if chat_id and callable(cancel):
+        try:
+            cancel(chat_id)
+        except Exception:
+            pass
+
+
 async def handle_regenerate(
     bot: Any, message: discord.Message, user_name: str, user_persona: str
 ) -> None:
+    _cancel_active_generation(bot)
     async with bot.turn_lock:
         try:
             balasan = await bot.session.regenerate_last(user_name, user_persona)

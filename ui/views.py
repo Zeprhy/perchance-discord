@@ -228,6 +228,21 @@ class RPResponseView(discord.ui.View):
     ) -> None:
         if not await self._begin(interaction):
             return
+        bridge = getattr(self.bot, "bridge", None)
+        session = getattr(self.bot, "session", None)
+        chat_id = getattr(session, "chat_id", None)
+        cancel = getattr(bridge, "cancel_active", None)
+        if chat_id and callable(cancel):
+            try:
+                cancel(chat_id)
+            except Exception:
+                pass
+        button.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
         try:
             user_name, user_persona = self._user_identity()
             async with self.bot.turn_lock:

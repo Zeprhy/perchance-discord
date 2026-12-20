@@ -337,7 +337,9 @@ Atau jalankan `pytest` langsung dari root proyek.
   generate; timeout tidak di-retry agar tidak menggandakan aksi.
 - Regenerate/edit/continue memakai kloning chat via API bridge (buat chat baru, salin
   memori + settings + pesan, generate, baru hapus chat lama) karena bridge tidak punya
-  endpoint hapus/edit pesan. Bila langkah gagal, chat lama tetap utuh.
+  endpoint hapus/edit pesan. Bila langkah gagal, chat lama tetap utuh. `!regenerate`
+  dan tombol Regenerate membatalkan generasi streaming aktif (`GenerationToken`/
+  `cancel_active`) sebelum mengambil giliran; preview parsial dibersihkan diam-diam.
 - Orphan cleanup dijalankan bot utama saat startup: chat berjudul `Discord-*` /
   `ScenePainterTemp` dan karakter remote yang tidak direferensikan state lokal dihapus.
   Chat/karakter asing (di luar pola tersebut) dibiarkan, dan item berumur < grace

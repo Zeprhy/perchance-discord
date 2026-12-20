@@ -14,19 +14,7 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - **§1.1 Memory summarization berbasis topik**: `core/memory.py` (blok `[TOPIC: ...]`, migrasi legacy ke `Umum`, anggaran karakter, merge idempoten) + integrasi `summarize_memory`/`memory_context`, konteks memori di generate, jumlah topik di `!profile`.
 - **§1.2 Emotional State Machine eksplisit**: `core/emotion.py` (`EmotionEvent`, `EmotionalState`, `apply_event`, `is_proactive_ready`, prioritas `Ngantuk` saat energi rendah, decay cemburu/trust) + delegasi `apply_*_effects`/session + env `EMOTION_*`.
 - **§2.1 Bridge connection pool**: `httpx.Limits` eksplisit di `PerchanceBridgeClient` dari env `BRIDGE_MAX_CONNECTIONS`/`BRIDGE_MAX_KEEPALIVE`, koneksi ditutup lewat `tutup()`.
-
----
-
-## 2. Performa & Reliabilitas
-
-### 2.2 Streaming cancellation di sisi klien (sisa dari §2.2 lama)
-**Kondisi saat ini:** server-side stream cancel saat client disconnect sudah selesai (Batch B: cancel task + await + logging). Pembatalan dari sisi bot (tombol Regenerate) belum sampai ke request SSE.
-
-**Rencana:**
-- Perkenalkan `GenerationToken` (`asyncio.Event` + id) per chat/giliran, dilewatkan ke `generate_balasan_stream(..., token=...)`.
-- Cek token sebelum setiap `on_token` dan sebelum retry; saat dibatalkan: tutup response SSE (`res.aclose()`), jangan simpan balasan parsial, kembalikan preview ke teks sebelumnya.
-- Tombol **Regenerate** di `ui/views.py` memanggil `cancel_active(chat_id)` sebelum generate ulang; tombol lama dinonaktifkan immediately (client-side) agar tidak dobel klik.
-- Test: cancel di tengah token, cancel sebelum token pertama, cancel saat retry, tidak ada pesan assistant ganda.
+- **§2.2 Streaming cancellation di sisi klien**: `GenerationCancelled`/`GenerationToken` + `begin_generation`/`cancel_active`/`end_generation` di bridge client; token dicek sebelum request, tiap token, dan retry; `!regenerate` & tombol Regenerate membatalkan generasi aktif sebelum lock, tombol dinonaktifkan langsung.
 
 ---
 
