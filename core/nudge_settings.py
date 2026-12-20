@@ -35,11 +35,6 @@ SCENE_EVENT_FREQUENCY_CHANCE: dict[str, float] = {
     "very_frequent": 0.85,
 }
 
-# Balik mapping: peluang -> frequency terdekat (untuk default dari .env).
-_CHANCE_TO_FREQUENCY: list[tuple[float, str]] = sorted(
-    SCENE_EVENT_FREQUENCY_CHANCE.items(), key=lambda item: item[0]
-)
-
 
 def _frequency_from_chance(chance: float) -> str:
     best = "occasional"
