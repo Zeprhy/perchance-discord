@@ -24,6 +24,7 @@ from core.config import (
     ensure_directories,
 )
 from core.group import RPGroupCoordinator
+from core.nudge_settings import NudgeSettingsStore
 from core.scene import SceneCoordinator
 from core.health import classify_bridge_health
 from core.logging_setup import setup_logging
@@ -137,9 +138,11 @@ async def main() -> None:
         api_key=PERCHANCE_BEARER_TOKEN,
         timeout=HTTP_TIMEOUT_SECONDS,
     )
+    nudge_store = NudgeSettingsStore(HISTORY_DIR / "nudge_settings.json")
     group = RPGroupCoordinator(
         enabled=GROUP_RP_ENABLED,
         scene=SceneCoordinator(HISTORY_DIR / "scenes.json"),
+        nudge_store=nudge_store,
     )
 
     try:
