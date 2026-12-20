@@ -4,7 +4,11 @@ import discord
 
 from commands.actions import handle_action_command
 from commands.images import handle_generate_image, handle_imagine
-from commands.qol import handle_relationship_command, handle_schedule_command
+from commands.qol import (
+    handle_lang_command,
+    handle_relationship_command,
+    handle_schedule_command,
+)
 from commands.replies import handle_continue, handle_edit, handle_regenerate
 from commands.roleplay import handle_customization_command, handle_roleplay_command
 from commands.special import (
@@ -30,7 +34,7 @@ COMMAND_ALIASES = {
 }
 
 # Command global yang boleh dieksekusi semua bot (reset massal) atau hanya responder.
-GLOBAL_COMMANDS = {"!help", "!persona", "!clear", "!sweep", "!vn"}
+GLOBAL_COMMANDS = {"!help", "!persona", "!clear", "!sweep", "!vn", "!lang"}
 ALL_COMMANDS = GLOBAL_COMMANDS | {
     "!reset",
     "!profile",
@@ -92,6 +96,11 @@ async def handle_feature_command(
     if cmd == "!vn":
         if is_responder:
             await handle_vn_command(bot, message, arg, user_name, user_persona)
+        return True
+
+    if cmd == "!lang":
+        if is_responder:
+            await handle_lang_command(bot, message, arg, user_name, user_persona)
         return True
 
     # !clear dan !sweep berlaku untuk semua karakter di channel.

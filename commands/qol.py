@@ -8,6 +8,14 @@ from core.rpg_state import (
     affinity_milestone_hint,
     format_affinity,
 )
+from core.runtime_settings import (
+    LANGUAGE_ALIASES,
+    LANGUAGE_LABELS,
+    LANGUAGES,
+    get_language,
+    normalize_language,
+    set_language,
+)
 from core.schedule import (
     ScheduleEvent,
     add_event,
@@ -234,4 +242,32 @@ async def handle_schedule_command(
     await message.reply(
         "*Format: `!schedule` / `!schedule list`, `!schedule add <judul> | <waktu> | "
         "<lokasi> | <suasana>`, `!schedule apply <nomor>`, `!schedule remove <nomor>`.*"
+    )
+
+
+async def handle_lang_command(
+    bot: Any,
+    message: Any,
+    arg: str,
+    user_name: str,
+    user_persona: str,
+) -> None:
+    current = get_language()
+    raw = " ".join((arg or "").strip().lower().split())
+    if not raw:
+        await message.reply(
+            f"**Bahasa balasan aktif:** {LANGUAGE_LABELS[current]} (`{current}`)\n"
+            "Ubah: `!lang id` / `!lang en` / `!lang jp` "
+            "(alias: `indonesia`, `english`, `japanese`)."
+        )
+        return
+    if raw not in LANGUAGES and raw not in LANGUAGE_ALIASES:
+        await message.reply(
+            "*Bahasa tidak dikenal. Pilih: `id` (Indonesia), `en` (English), "
+            "atau `jp` (日本語).*"
+        )
+        return
+    normalized = set_language(normalize_language(raw))
+    await message.reply(
+        f"✅ Bahasa balasan diubah ke **{LANGUAGE_LABELS[normalized]}** (`{normalized}`)."
     )

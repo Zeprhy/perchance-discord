@@ -215,11 +215,14 @@ class CharacterSession:
         return self.continuity_report(group=group).warning_text()
 
     def _gabung_extra(self, user_name: str, extra_instruction: str = "") -> str:
+        from core.runtime_settings import get_language, language_instruction
+
         context = self.roleplay_context(user_name)
         extra = (extra_instruction or "").strip()
         overlay = self.character_prompt(user_name)
         warning = self.continuity_warning()
-        parts = [part for part in (extra, overlay, warning, context) if part]
+        language = language_instruction() if get_language() != "id" else ""
+        parts = [part for part in (language, extra, overlay, warning, context) if part]
         return "\n\n".join(parts)
 
     def build_extra_instruction(self, user_name: str, extra_instruction: str = "") -> str:

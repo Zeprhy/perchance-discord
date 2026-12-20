@@ -46,6 +46,8 @@ def build_help_embed() -> discord.Embed:
         name="🎭 Character",
         value=(
             "**`!persona [nama | deskripsi]`** — Lihat atau ubah persona user\n"
+            "**`!lang [id/en/jp]`** — Lihat atau ubah bahasa balasan karakter "
+            "(default Indonesia)\n"
             "**`!profile [@karakter]`** — Kartu profil: status, HUD, affinity, dunia & memori\n"
             "**`!relationship [±N|nilai]`** (alias **`!affinity`**) — Lihat/ubah affinity, "
             "matriks antar karakter, dan buka scene khusus saat `Dekat`\n"

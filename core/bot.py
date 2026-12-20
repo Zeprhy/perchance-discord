@@ -34,7 +34,12 @@ from core.prompts import (
     load_user_persona,
 )
 from core.routing import choose_responder, parse_command
-from core.runtime_settings import dialogue_length_instruction, is_vn_enabled
+from core.runtime_settings import (
+    dialogue_length_instruction,
+    get_language,
+    is_vn_enabled,
+    language_instruction,
+)
 from core.session import CharacterSession
 from core.triggers import TriggerRegistry
 from core.vn_choices import VN_INSTRUCTION, parse_vn_choices
@@ -337,6 +342,7 @@ class CharacterBot(discord.Client):
                         continuity_warning,
                         overlay,
                         memory_context,
+                        language_instruction() if get_language() != "id" else "",
                         dialogue_length_instruction(),
                         VN_INSTRUCTION if vn_enabled else "",
                         prompt,
@@ -479,6 +485,7 @@ class CharacterBot(discord.Client):
                             continuity_warning,
                             character_overlay,
                             memory_context,
+                            language_instruction() if get_language() != "id" else "",
                             dialogue_instruction,
                             VN_INSTRUCTION if vn_enabled else "",
                         )

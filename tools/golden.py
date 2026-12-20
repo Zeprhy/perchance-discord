@@ -17,7 +17,7 @@ from core.prompts import (
     CharacterPrompt,
     replace_placeholders,
 )
-from core.runtime_settings import DIALOGUE_LENGTH_INSTRUCTIONS
+from core.runtime_settings import DIALOGUE_LENGTH_INSTRUCTIONS, LANGUAGE_INSTRUCTIONS
 from tools import prompt_playground
 
 
@@ -53,8 +53,11 @@ def render_case(case_path: Path) -> str:
         dialogue = "medium"
 
     def _default_global(char_name: str = "", user_name: str = "") -> str:
+        content = DEFAULT_GLOBAL_SYSTEM_PROMPT.replace(
+            "{{language_rules}}", LANGUAGE_INSTRUCTIONS["id"]
+        )
         return replace_placeholders(
-            DEFAULT_GLOBAL_SYSTEM_PROMPT,
+            content,
             char_name=char_name,
             user_name=user_name,
         )
@@ -65,6 +68,7 @@ def render_case(case_path: Path) -> str:
     with (
         patch.object(prompt_playground, "load_global_system_prompt", _default_global),
         patch.object(prompt_playground, "load_character_prompt", _no_overlay),
+        patch.object(prompt_playground, "get_language", lambda: "id"),
         patch.object(
             prompt_playground,
             "dialogue_length_instruction",

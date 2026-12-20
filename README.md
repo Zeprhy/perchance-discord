@@ -204,6 +204,9 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 - `!help` — daftar perintah.
 - `!persona [nama | deskripsi]` — lihat/ubah persona user. Perubahan membuat sesi remote
   karakter dibuat ulang dan sesi remote lama dibersihkan.
+- `!lang [id/en/jp]` — lihat/ubah bahasa balasan karakter secara runtime (alias:
+  `indonesia`, `english`, `japanese`; default `id`). Disimpan di
+  `history/runtime_settings.json` dan disuntikkan ke prompt global serta instruksi generate.
 - `!profile [@karakter]` — profil karakter, HUD status, trigger, dan memori aktif.
 - `!relationship [±N|nilai]` (alias `!affinity`) — lihat affinity, sikap, dan matriks
   hubungan antar karakter; `+10`/`-5` mengubah relatif, angka mengubah absolut. Saat

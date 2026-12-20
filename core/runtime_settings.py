@@ -66,6 +66,51 @@ DIALOGUE_LENGTH_INSTRUCTIONS = {
     ),
 }
 
+LANGUAGES = ("id", "en", "jp")
+LANGUAGE_ALIASES = {
+    "id": "id",
+    "indonesia": "id",
+    "indonesian": "id",
+    "bahasa": "id",
+    "bahasa indonesia": "id",
+    "en": "en",
+    "english": "en",
+    "inggris": "en",
+    "jp": "jp",
+    "japanese": "jp",
+    "jepang": "jp",
+    "日本語": "jp",
+}
+LANGUAGE_LABELS = {
+    "id": "Bahasa Indonesia",
+    "en": "English",
+    "jp": "日本語 (Japanese)",
+}
+LANGUAGE_INSTRUCTIONS = {
+    "id": (
+        "[Language Rules - CRITICAL]\n"
+        "- ALWAYS respond in natural, conversational Indonesian (Bahasa Indonesia).\n"
+        "- Do NOT use English or other languages unless it is a common loanword/term "
+        "in casual Indonesian.\n"
+        "- Match the character's speech style naturally into Indonesian "
+        "(casual, formal, tsundere, etc.)."
+    ),
+    "en": (
+        "[Language Rules - CRITICAL]\n"
+        "- ALWAYS respond in natural, conversational English.\n"
+        "- Do NOT switch to Indonesian or other languages unless the user explicitly asks.\n"
+        "- Match the character's speech style naturally into English "
+        "(casual, formal, tsundere, etc.)."
+    ),
+    "jp": (
+        "[Language Rules - CRITICAL]\n"
+        "- ALWAYS respond in natural, conversational Japanese (日本語).\n"
+        "- Do NOT switch to Indonesian or English unless the user explicitly asks.\n"
+        "- Match the character's speech style naturally into Japanese "
+        "(casual, formal, tsundere, etc.)."
+    ),
+}
+
 
 def _quarantine_corrupt(path: Path) -> bool:
     """Pindahkan file settings rusak ke backup unik, tanpa menghapus datanya."""
@@ -274,6 +319,39 @@ def dialogue_length_instruction(value: object = None) -> str:
     """Instruksi prompt untuk panjang dialog yang dipilih."""
     length = get_dialogue_length() if value is None else normalize_dialogue_length(value)
     return DIALOGUE_LENGTH_INSTRUCTIONS[length]
+
+
+def normalize_language(value: object, default: str = "id") -> str:
+    """Normalisasi kode/alias bahasa ke salah satu dari ``LANGUAGES``."""
+    text = " ".join(str(value or "").strip().lower().split())
+    if text in LANGUAGES:
+        return text
+    mapped = LANGUAGE_ALIASES.get(text)
+    if mapped:
+        return mapped
+    fallback = " ".join(str(default or "").strip().lower().split())
+    if fallback in LANGUAGES:
+        return fallback
+    return LANGUAGE_ALIASES.get(fallback, "id")
+
+
+def get_language() -> str:
+    """Bahasa balasan karakter yang aktif (default ``id``)."""
+    data = _read_settings()
+    return normalize_language(data.get("language"))
+
+
+def set_language(value: object) -> str:
+    """Simpan pilihan bahasa balasan global; mengembalikan kode tervalidasi."""
+    normalized = normalize_language(value)
+    _update_settings({"language": normalized})
+    return normalized
+
+
+def language_instruction(value: object = None) -> str:
+    """Instruksi prompt aturan bahasa yang dipilih."""
+    language = get_language() if value is None else normalize_language(value)
+    return LANGUAGE_INSTRUCTIONS[language]
 
 
 def normalize_runtime_mode(

@@ -33,7 +33,11 @@ from core.prompts import (
     merge_character_prompt,
 )
 from core.rpg_state import build_roleplay_context, default_gameplay_state
-from core.runtime_settings import dialogue_length_instruction
+from core.runtime_settings import (
+    dialogue_length_instruction,
+    get_language,
+    language_instruction,
+)
 
 _UNSAFE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -130,10 +134,14 @@ def build_prompt_bundle(
         state, char_name=char_name, char_id=char_id
     ).warning_text()
     dialogue_instruction = dialogue_length_instruction()
+    language_instruction_text = (
+        language_instruction() if get_language() != "id" else ""
+    )
     context_clean = (context_text or "").strip()
 
     parts = [
         (extra_instruction or "").strip(),
+        language_instruction_text,
         dialogue_instruction,
         overlay_text,
         continuity_warning,
