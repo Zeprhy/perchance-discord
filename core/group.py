@@ -22,6 +22,7 @@ from core.config import (
     GROUP_RP_ENABLED,
 )
 from core.prompts import load_user_persona
+from core.scene import SceneCoordinator, SceneEvent, SceneState
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,9 @@ class RPGroupCoordinator:
         proactive_max_per_hour: Optional[int] = None,
         proactive_check_interval: Optional[float] = None,
         clock: Optional[Any] = None,
+        scene: Optional[SceneCoordinator] = None,
     ) -> None:
+        self.scene = scene or SceneCoordinator()
         self.enabled = GROUP_RP_ENABLED if enabled is None else enabled
         self.max_depth = GROUP_CHAIN_MAX_DEPTH if max_depth is None else max_depth
         self.max_targets = (
@@ -94,6 +97,45 @@ class RPGroupCoordinator:
         self._last_user_message: dict[int, Any] = {}
         self._proactive_cursor = 0
         self._proactive_task: Optional[asyncio.Task[Any]] = None
+
+    @staticmethod
+    def _channel_id(channel: Any) -> Any:
+        return getattr(channel, "id", channel)
+
+    def scene_context(self, channel: Any) -> str:
+        if channel is None:
+            return ""
+        return self.scene.context(self._channel_id(channel))
+
+    def set_scene(
+        self,
+        channel: Any,
+        *,
+        location: Optional[str] = None,
+        time_of_day: Optional[str] = None,
+        atmosphere: Optional[str] = None,
+    ) -> SceneState:
+        return self.scene.set_scene(
+            self._channel_id(channel),
+            location=location,
+            time_of_day=time_of_day,
+            atmosphere=atmosphere,
+        )
+
+    def push_scene_event(
+        self, channel: Any, description: str, kind: str = "ambient"
+    ) -> Optional[SceneEvent]:
+        return self.scene.push_event(self._channel_id(channel), description, kind)
+
+    def trigger_random_scene_event(
+        self, channel: Any, rng: Any = None
+    ) -> SceneEvent:
+        return self.scene.trigger_random_event(self._channel_id(channel), rng)
+
+    def note_active_character(self, channel: Any, char_id: str) -> None:
+        if channel is None or not char_id:
+            return
+        self.scene.add_active(self._channel_id(channel), char_id)
 
     def register(self, bot: Any) -> None:
         self._bots[bot.char_id] = bot
