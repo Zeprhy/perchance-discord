@@ -1060,9 +1060,21 @@ class BotMonitorGUI:
             )
             ent.pack(anchor="w", pady=(2, 0), ipady=2)
 
-        # Tombol aksi + status.
-        action_row = tk.Frame(inner, bg=PALETTE["surface"])
-        action_row.pack(fill=tk.X, pady=(10, 0))
+        # ---- 7. Action Area ----
+        action_section = tk.Frame(inner, bg=PALETTE["surface"])
+        action_section.pack(fill=tk.X, pady=(12, 6))
+
+        tk.Label(
+            action_section,
+            text="Aksi",
+            bg=PALETTE["surface"],
+            fg=PALETTE["text"],
+            font=(FONT_FAMILY, 10, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+
+        action_row = tk.Frame(action_section, bg=PALETTE["surface"])
+        action_row.pack(fill=tk.X, pady=(6, 0))
         make_button(
             action_row,
             "💾 Simpan",
@@ -1077,16 +1089,24 @@ class BotMonitorGUI:
         ).pack(side=tk.LEFT)
 
         self.nudge_status_label = tk.Label(
-            inner,
+            action_section,
             textvariable=self.nudge_status_var,
             bg=PALETTE["surface"],
             fg=PALETTE["success"],
-            font=(FONT_FAMILY, 8),
+            font=(FONT_FAMILY, 9),
             anchor="w",
             justify="left",
-            wraplength=340,
         )
         self.nudge_status_label.pack(fill=tk.X, pady=(8, 0))
+
+        # Dynamic wraplength untuk status nudge agar tidak terpotong saat resize.
+        def _sync_nudge_status_wraplength(_event=None) -> None:
+            width = inner.winfo_width()
+            if width > 40:
+                self.nudge_status_label.configure(wraplength=max(250, width - 100))
+
+        inner.bind("<Configure>", _sync_nudge_status_wraplength, add="+")
+        _sync_nudge_status_wraplength()
 
     def _set_nudge_status(self, msg: str, color_name: str = "success") -> None:
         self.nudge_status_var.set(msg)

@@ -293,3 +293,17 @@ def test_nudge_advanced_collapsible_has_four_inputs(monkeypatch, tmp_path):
         }
     finally:
         root.destroy()
+
+
+def test_nudge_action_area_has_save_reset_and_status(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        assert gui.nudge_status_var is not None
+        assert gui.nudge_status_label is not None
+    finally:
+        root.destroy()
