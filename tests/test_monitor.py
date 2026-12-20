@@ -236,3 +236,18 @@ def test_nudge_talkativeness_six_cards_and_custom_conditional(monkeypatch, tmp_p
         assert gui.nudge_talkativeness_custom_var.get() == ""
     finally:
         root.destroy()
+
+
+def test_nudge_scene_event_four_cards_preserve_enum(monkeypatch, tmp_path):
+    from tools import monitor
+    from core.nudge_settings import SCENE_EVENT_FREQUENCY_CHANCE
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        assert gui.nudge_freq_var.get() in SCENE_EVENT_FREQUENCY_CHANCE
+        assert len(gui.nudge_freq_cards) == 4
+    finally:
+        root.destroy()

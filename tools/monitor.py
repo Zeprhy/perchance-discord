@@ -846,41 +846,58 @@ class BotMonitorGUI:
 
         self._refresh_nudge_talkativeness_display()
 
-        # Frekuensi event adegan.
-        freq_row = tk.Frame(inner, bg=PALETTE["surface"])
-        freq_row.pack(fill=tk.X, pady=(0, 10))
+        # ---- 4. Frekuensi Event Adegan (4 kartu pilih) ----
+        freq_section = tk.Frame(inner, bg=PALETTE["surface"])
+        freq_section.pack(fill=tk.X, pady=(12, 6))
+
         tk.Label(
-            freq_row,
-            text="Frekuensi Event Adegan:",
+            freq_section,
+            text="Frekuensi Event Adegan",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
             font=(FONT_FAMILY, 10, "bold"),
             anchor="w",
-        ).pack(side=tk.LEFT)
+        ).pack(anchor="w")
+
+        freq_descs = {
+            "rare": "Event jarang terjadi.",
+            "occasional": "Event sesekali terjadi.",
+            "frequent": "Event sering terjadi.",
+            "very_frequent": "Event sangat sering terjadi.",
+        }
+        freq_opts = [
+            {"value": value, "label": label, "desc": freq_descs[value]}
+            for value, label in (
+                ("rare", "Jarang"),
+                ("occasional", "Sesekali"),
+                ("frequent", "Sering"),
+                ("very_frequent", "Sangat Sering"),
+            )
+        ]
         self.nudge_freq_var = tk.StringVar(value="occasional")
-        freq_opts = list(SCENE_EVENT_FREQUENCY_CHANCE.keys())
-        self.nudge_freq_menu = tk.OptionMenu(
-            freq_row,
-            self.nudge_freq_var,
-            *freq_opts,
+        self.nudge_freq_descs = freq_descs
+        self.nudge_freq_segmented = make_segmented_control(
+            freq_section,
+            freq_opts,
+            selected=self.nudge_freq_var.get(),
+            on_select=self._on_freq_changed,
         )
-        self.nudge_freq_menu.configure(
-            font=(FONT_FAMILY, 9, "bold"),
-            bg=PALETTE["surface_alt"],
-            fg=PALETTE["text"],
-            activebackground=PALETTE["accent"],
-            activeforeground=PALETTE["white"],
-            relief="flat",
-            bd=0,
-            highlightthickness=0,
-            width=15,
+        self.nudge_freq_segmented.pack(fill=tk.X, pady=(6, 0))
+        self.nudge_freq_cards = {
+            opt["value"]: card
+            for opt, card in zip(freq_opts, self.nudge_freq_segmented.segmented_cards)
+        }
+        self.nudge_freq_desc_label = tk.Label(
+            freq_section,
+            text=freq_descs["occasional"],
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+            justify="left",
         )
-        self.nudge_freq_menu["menu"].configure(
-            bg=PALETTE["surface_alt"],
-            fg=PALETTE["text"],
-            font=(FONT_FAMILY, 9),
-        )
-        self.nudge_freq_menu.pack(side=tk.LEFT, padx=(8, 0), ipady=3)
+        self.nudge_freq_desc_label.pack(anchor="w", pady=(4, 0))
+        self._refresh_nudge_freq_display()
 
         # Perilaku interaksi (4 toggle boolean).
         inter_row = tk.Frame(inner, bg=PALETTE["surface"])
@@ -1200,6 +1217,23 @@ class BotMonitorGUI:
             self.nudge_talkativeness_custom_frame.pack(fill=tk.X, pady=(8, 0))
         else:
             self.nudge_talkativeness_custom_frame.pack_forget()
+
+    def _on_freq_changed(self, value: str) -> None:
+        self.nudge_freq_var.set(value)
+        self._refresh_nudge_freq_display()
+
+    def _refresh_nudge_freq_display(self) -> None:
+        """Sinkronkan sorotan kartu dan deskripsi frekuensi event adegan."""
+        value = self.nudge_freq_var.get()
+        for card_value, card in self.nudge_freq_cards.items():
+            active = card_value == value
+            card.configure(
+                bg=PALETTE["accent"] if active else PALETTE["surface_alt"],
+                fg=PALETTE["white"] if active else PALETTE["text"],
+            )
+        self.nudge_freq_desc_label.configure(
+            text=self.nudge_freq_descs.get(value, "")
+        )
 
     def show_dashboard(self) -> None:
         self.dashboard_page.tkraise()
