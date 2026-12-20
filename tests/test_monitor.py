@@ -274,3 +274,22 @@ def test_nudge_interaction_behavior_grid_has_four_toggles(monkeypatch, tmp_path)
             assert var.get() is True
     finally:
         root.destroy()
+
+
+def test_nudge_advanced_collapsible_has_four_inputs(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        assert len(gui.nudge_adv_vars) == 4
+        assert set(gui.nudge_adv_vars) == {
+            "idle_seconds",
+            "cooldown",
+            "max_per_hour",
+            "min_scene_event_interval",
+        }
+    finally:
+        root.destroy()

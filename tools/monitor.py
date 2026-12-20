@@ -998,33 +998,46 @@ class BotMonitorGUI:
         inner.bind("<Configure>", lambda _e: _relayout_bool_toggles())
         _relayout_bool_toggles()
 
-        # Advanced settings.
-        adv_row = tk.Frame(inner, bg=PALETTE["surface"])
-        adv_row.pack(fill=tk.X, pady=(12, 6))
+        # ---- 6. Advanced Settings (collapsible / expandable) ----
+        adv_section = tk.Frame(inner, bg=PALETTE["surface"])
+        adv_section.pack(fill=tk.X, pady=(12, 6))
+
+        adv_header = tk.Frame(adv_section, bg=PALETTE["surface"])
+        adv_header.pack(fill=tk.X)
         tk.Label(
-            adv_row,
-            text="Advanced",
+            adv_header,
+            text="Pengaturan Lanjutan",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
             font=(FONT_FAMILY, 10, "bold"),
             anchor="w",
-        ).pack(anchor="w")
+        ).pack(side=tk.LEFT)
+        self.nudge_adv_expanded = tk.BooleanVar(value=False)
+        self.nudge_adv_toggle_btn = make_button(
+            adv_header,
+            "▶  Tampilkan Lanjutan",
+            self._toggle_nudge_advanced,
+            variant="ghost",
+        )
+        self.nudge_adv_toggle_btn.pack(side=tk.RIGHT)
+
+        self.nudge_adv_content = tk.Frame(adv_section, bg=PALETTE["surface"])
+        self.nudge_adv_content.pack_forget()
+
         self.nudge_adv_vars: dict[str, tk.StringVar] = {}
         adv_entries = [
-            ("Idle (s)", "idle_seconds", "180"),
-            ("Cooldown (s)", "cooldown", "300"),
-            ("Maks/Jam", "max_per_hour", "3"),
-            ("Jeda Min Event (s)", "min_scene_event_interval", "60"),
+            ("Idle Duration (detik)", "idle_seconds", "180"),
+            ("Cooldown (detik)", "cooldown", "300"),
+            ("Maks Interaksi per Jam", "max_per_hour", "3"),
+            ("Jeda Minimum Event (detik)", "min_scene_event_interval", "60"),
         ]
-        adv_chips = tk.Frame(adv_row, bg=PALETTE["surface"])
-        adv_chips.pack(anchor="w", fill=tk.X, pady=(6, 0))
         for label, key, default in adv_entries:
             var = tk.StringVar(value=default)
             self.nudge_adv_vars[key] = var
-            sub = tk.Frame(adv_chips, bg=PALETTE["surface"])
-            sub.pack(side=tk.LEFT, padx=(0, 16))
+            row = tk.Frame(self.nudge_adv_content, bg=PALETTE["surface"])
+            row.pack(fill=tk.X, pady=(4, 0))
             tk.Label(
-                sub,
+                row,
                 text=label,
                 bg=PALETTE["surface"],
                 fg=PALETTE["text"],
@@ -1032,7 +1045,7 @@ class BotMonitorGUI:
                 anchor="w",
             ).pack(anchor="w")
             ent = tk.Entry(
-                sub,
+                row,
                 textvariable=var,
                 font=(FONT_FAMILY, 9),
                 width=6,
@@ -1288,6 +1301,16 @@ class BotMonitorGUI:
         self.nudge_freq_desc_label.configure(
             text=self.nudge_freq_descs.get(value, "")
         )
+
+    def _toggle_nudge_advanced(self) -> None:
+        if self.nudge_adv_expanded.get():
+            self.nudge_adv_content.pack_forget()
+            self.nudge_adv_toggle_btn.configure(text="▶  Tampilkan Lanjutan")
+            self.nudge_adv_expanded.set(False)
+        else:
+            self.nudge_adv_content.pack(fill=tk.X, pady=(8, 0))
+            self.nudge_adv_toggle_btn.configure(text="▼  Sembunyikan Lanjutan")
+            self.nudge_adv_expanded.set(True)
 
     def show_dashboard(self) -> None:
         self.dashboard_page.tkraise()
