@@ -15,6 +15,7 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - **§1.2 Emotional State Machine eksplisit**: `core/emotion.py` (`EmotionEvent`, `EmotionalState`, `apply_event`, `is_proactive_ready`, prioritas `Ngantuk` saat energi rendah, decay cemburu/trust) + delegasi `apply_*_effects`/session + env `EMOTION_*`.
 - **§2.1 Bridge connection pool**: `httpx.Limits` eksplisit di `PerchanceBridgeClient` dari env `BRIDGE_MAX_CONNECTIONS`/`BRIDGE_MAX_KEEPALIVE`, koneksi ditutup lewat `tutup()`.
 - **§2.2 Streaming cancellation di sisi klien**: `GenerationCancelled`/`GenerationToken` + `begin_generation`/`cancel_active`/`end_generation` di bridge client; token dicek sebelum request, tiap token, dan retry; `!regenerate` & tombol Regenerate membatalkan generasi aktif sebelum lock, tombol dinonaktifkan langsung.
+- **§4.2 Backup / restore script**: `tools/backup.py` (`create_backup`, `verify_backup`, manifest SHA-256, backup SQLite via `Connection.backup()`, `--dry-run`, `--retention`, `--include-env`) dan `tools/restore.py` (verifikasi checksum, ekstraksi aman, rollback atomik, `--force`).
 
 ---
 
@@ -25,18 +26,6 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - Default **offline**: bandingkan hasil dengan snapshot; mode live di-hidden di balik `RUN_LIVE_GOLDEN=1` agar tidak menggantikan test cepat.
 - Simpan seed/temperature bila bridge mendukung; laporan drift berupa diff ringkas bila model berubah.
 - Test: deteksi perubahan satu kata, skip otomatis bila env belum diset.
-
----
-
-## 4. Security & Ops
-
-### 4.2 Backup / restore script
-- `tools/backup.py` dan `tools/restore.py` (stdlib: `zipfile`, `hashlib`, `sqlite3`, `tempfile`).
-- Cakupan: `history/`, `characters/`, `behaviour/`, `.env` (opsional via `--include-env`), `bridge/data/`. File SQLite **tidak** disalin mentah saat WAL aktif — pakai `sqlite3.Connection.backup()` / `VACUUM INTO`.
-- Nama file ber-timestamp + manifest berisi checksum; `--dry-run`, `--retention N` (hapus backup lama), dan `--verify` sebelum restore.
-- Restore: ekstrak ke direktori sementara, verifikasi checksum, lalu atomic swap dengan backup otomatis dari state sebelum ditimpa; `--force` eksplisit untuk menimpa.
-- Dokumentasi singkat di `README.md` + opsi penjadwalan (task scheduler / cron) tanpa mengubah perilaku bot.
-- Test: backup→restore roundtrip dengan fixture `history/` & SQLite WAL, korupsi checksum terdeteksi.
 
 ---
 

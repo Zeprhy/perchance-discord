@@ -308,6 +308,27 @@ python -m pytest -q
 
 Atau jalankan `pytest` langsung dari root proyek.
 
+## Backup & Restore
+
+```powershell
+# Backup history/, characters/, behaviour/, bridge/data/ (SQLite via sqlite3 backup API)
+python -m tools.backup --output-dir backups --retention 7
+
+# Sertakan .env (berisi rahasia - simpan arsip dengan aman)
+python -m tools.backup --include-env
+
+# Dry-run tanpa menulis arsip
+python -m tools.backup --dry-run
+
+# Restore ke direktori target (verifikasi checksum dulu; --force untuk menimpa)
+python -m tools.restore backups/backup-YYYYMMDD-HHMMSS-xxxxxx.zip . --force
+```
+
+Arsip berisi `manifest.json` dengan SHA-256 setiap file; checksum rusak ditolak saat
+restore. Restore mengekstrak ke direktori sementara lalu mengganti item top-level
+dengan rollback otomatis bila gagal. Jadwalkan lewat Task Scheduler/cron, misalnya
+`python -m tools.backup --retention 7` harian. Folder `backups/` di-ignore git.
+
 ## Catatan Operasional
 
 - State per karakter disimpan atomik di `history/<id>_state.json`. File korup otomatis

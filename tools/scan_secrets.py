@@ -34,6 +34,7 @@ SKIP_DIRS = {
     "logs",
     "history",
     "characters",
+    "backups",
 }
 
 SKIP_BASENAMES = {".env.example"}
