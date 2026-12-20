@@ -12,20 +12,7 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - **§3.3 Character template generator**: `tools/gen_character.py` (arketipe tsundere/yandere/kuudere/dandere, sanitasi nama, scaffold overlay + trigger idempoten, `--force`).
 - **§3.1 Prompt Playground (CLI)**: `tools/prompt_playground.py` (`build_prompt_bundle`/`render_bundle`, `--dry-run` tanpa bridge, `--send` dengan konfirmasi).
 - **§1.1 Memory summarization berbasis topik**: `core/memory.py` (blok `[TOPIC: ...]`, migrasi legacy ke `Umum`, anggaran karakter, merge idempoten) + integrasi `summarize_memory`/`memory_context`, konteks memori di generate, jumlah topik di `!profile`.
-
----
-
-## 1. Peningkatan Kualitas RP (Prompt & Logika)
-
-### 1.2 Emotional State Machine eksplisit
-**Kondisi saat ini:** `core/rpg_state.py` berisi konstanta (`MOODS`, `ENERGY_*`, `TRUST_*`, `JEALOUSY_*`) dan tabel delta aksi (`ACTION_MOODS`, `ACTION_TRUST_DELTAS`, `MENTION_JEALOUSY_DELTA=15`), diterapkan scattered di `commands/actions.py` dan `core/group.py`.
-
-**Rencana:**
-- Modul baru `core/emotion.py`: `EmotionalState` (mood, energy, trust, jealousy) + tabel transisi `(mood, trigger, threshold) -> mood_baru`, kurva decay (energy -2/giliran, jealousy turun saat tidak ada mention, trust lambat), dan priority rule (mis. energy rendah → `Ngantuk` mengalahkan `Salting`).
-- Satu entry point `apply_event(state, event)` dipakai ulang oleh aksi, mention group, dan pergantian giliran; hapus duplikasi logika update.
-- Config baru di `.env.example`: `EMOTION_JEALOUSY_DECAY_PER_TURN`, `EMOTION_TRUST_DECAY_PER_TURN`, `EMOTION_PROACTIVE_THRESHOLD`.
-- State JSON lama tetap dibaca lewat `normalize_mood`/`clamp_*` (tanpa migrasi paksa).
-- Test: matriks transisi, decay, prioritas, reject nilai di luar rentang.
+- **§1.2 Emotional State Machine eksplisit**: `core/emotion.py` (`EmotionEvent`, `EmotionalState`, `apply_event`, `is_proactive_ready`, prioritas `Ngantuk` saat energi rendah, decay cemburu/trust) + delegasi `apply_*_effects`/session + env `EMOTION_*`.
 
 ---
 

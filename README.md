@@ -188,6 +188,9 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `ENERGY_DECAY_PER_TURN` | `2` | Pengurangan energi karakter tiap giliran RP |
 | `ENERGY_LOW_THRESHOLD` | `20` | Ambang energi rendah yang memicu mood `Ngantuk` |
 | `SLEEP_ENERGY_RESTORE` | `100` | Energi karakter setelah `!sleep` |
+| `EMOTION_JEALOUSY_DECAY_PER_TURN` | `2` | Pengurangan cemburu tiap giliran tanpa mention karakter lain |
+| `EMOTION_TRUST_DECAY_PER_TURN` | `0` | Pengurangan trust tiap giliran tanpa mention karakter lain |
+| `EMOTION_PROACTIVE_THRESHOLD` | `70` | Ambang energi minimum agar karakter siap memulai inisiatif proaktif |
 | `VN_ENABLED` | `false` | Default awal tombol pilihan Visual Novel (bisa diubah lewat `!vn on/off`) |
 | `RP_DIALOGUE_LENGTH` | `medium` | Default awal panjang dialog RP (`short`/`medium`/`long`); bisa diubah dari GUI Bot Monitor |
 | `LOG_FORMAT` | `text` | Format log bot: `text` (ramah GUI monitor) atau `json` (structured logging) |

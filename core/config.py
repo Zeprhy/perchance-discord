@@ -93,6 +93,11 @@ ENERGY_DECAY_PER_TURN = env_int("ENERGY_DECAY_PER_TURN", 2)
 ENERGY_LOW_THRESHOLD = env_int("ENERGY_LOW_THRESHOLD", 20)
 SLEEP_ENERGY_RESTORE = env_int("SLEEP_ENERGY_RESTORE", 100)
 
+# Emotional state machine: decay cemburu/trust per giliran tanpa mention & ambang inisiatif.
+EMOTION_JEALOUSY_DECAY_PER_TURN = env_int("EMOTION_JEALOUSY_DECAY_PER_TURN", 2)
+EMOTION_TRUST_DECAY_PER_TURN = env_int("EMOTION_TRUST_DECAY_PER_TURN", 0)
+EMOTION_PROACTIVE_THRESHOLD = env_int("EMOTION_PROACTIVE_THRESHOLD", 70)
+
 # Default awal mode tombol pilihan Visual Novel (default off; bisa diubah via !vn).
 VN_ENABLED_DEFAULT = env_bool("VN_ENABLED", False)
 
