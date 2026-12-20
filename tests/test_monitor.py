@@ -182,6 +182,37 @@ def test_roleplay_page_dialog_segmented_control_wired(monkeypatch, tmp_path):
         root.destroy()
 
 
+def test_roleplay_submenu_switches_visible_panel(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        assert hasattr(gui, "roleplay_submenu_var")
+        assert gui.roleplay_submenu_var.get() == "dialog"
+        # winfo_viewable hanya valid bila root terpetakan berukuran nyata;
+        # set geometry + deiconify sementara agar visibilitas panel diuji.
+        root.geometry("900x700")
+        root.deiconify()
+        root.update()
+
+        gui.roleplay_submenu_var.set("nudge")
+        gui._on_roleplay_submenu_changed()
+        root.update()
+        assert not gui.roleplay_dialog_panel.winfo_viewable()
+        assert gui.roleplay_nudge_panel.winfo_viewable()
+
+        gui.roleplay_submenu_var.set("dialog")
+        gui._on_roleplay_submenu_changed()
+        root.update()
+        assert gui.roleplay_dialog_panel.winfo_viewable()
+        assert not gui.roleplay_nudge_panel.winfo_viewable()
+    finally:
+        root.destroy()
+
+
 def test_nudge_channel_config_renders_with_indicator(monkeypatch, tmp_path):
     from tools import monitor
 

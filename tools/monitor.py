@@ -513,12 +513,8 @@ class BotMonitorGUI:
         page = tk.Frame(self.page_host, bg=PALETTE["bg"])
         page.grid_columnconfigure(0, weight=1)
 
-        # Scrollable container agar konten tidak terpotong saat jendela kecil
-        # dan scrollbar vertikal muncul ketika melebihi viewport.
-        canvas, _scrollbar, scroll_inner = make_scrollable(page)
-
-        # ---- Header: tombol Kembali + judul + keterangan ----
-        header = tk.Frame(scroll_inner, bg=PALETTE["bg"])
+        # ---- Header selalu terlihat: tombol Kembali ----
+        header = tk.Frame(page, bg=PALETTE["bg"])
         header.pack(fill=tk.X, padx=26, pady=(16, 0))
         make_button(
             header,
@@ -531,8 +527,12 @@ class BotMonitorGUI:
             anchor="w",
         ).pack(anchor="w")
 
+        # ---- Judul + deskripsi + submenu tetap di atas (tidak di-scroll) ----
+        top = tk.Frame(page, bg=PALETTE["bg"])
+        top.pack(fill=tk.X)
+
         title_label = tk.Label(
-            scroll_inner,
+            top,
             text="Pengaturan Roleplay",
             bg=PALETTE["bg"],
             fg=PALETTE["text"],
@@ -542,7 +542,7 @@ class BotMonitorGUI:
         title_label.pack(fill=tk.X, padx=28, pady=(12, 2))
 
         desc_label = tk.Label(
-            scroll_inner,
+            top,
             text="Atur panjang dan gaya dialog karakter.",
             bg=PALETTE["bg"],
             fg=PALETTE["muted"],
@@ -550,10 +550,35 @@ class BotMonitorGUI:
             anchor="w",
             justify="left",
         )
-        desc_label.pack(fill=tk.X, padx=28, pady=(0, 14))
+        desc_label.pack(fill=tk.X, padx=28, pady=(0, 10))
+
+        # ---- Submenu navigasi: Panjang Dialog / Nudge ----
+        submenu_bar = tk.Frame(top, bg=PALETTE["bg"])
+        submenu_bar.pack(fill=tk.X, padx=28, pady=(0, 12))
+        self.roleplay_submenu_var = tk.StringVar(value="dialog")
+        submenu_cards = make_segmented_control(
+            submenu_bar,
+            [
+                {"value": "dialog", "label": "📄  Panjang Dialog"},
+                {"value": "nudge", "label": "🔔  Nudge"},
+            ],
+            selected="dialog",
+            on_select=self._on_roleplay_submenu_changed,
+        )
+        submenu_cards.pack(fill=tk.X)
+
+        # ---- Konten scrollable; hanya panel submenu aktif yang di-pack ----
+        body = tk.Frame(page, bg=PALETTE["bg"])
+        body.pack(fill=tk.BOTH, expand=True)
+        _canvas, _scrollbar, scroll_inner = make_scrollable(body)
+
+        self.roleplay_dialog_panel = tk.Frame(scroll_inner, bg=PALETTE["bg"])
+        self.roleplay_nudge_panel = tk.Frame(scroll_inner, bg=PALETTE["bg"])
+        self.roleplay_dialog_panel.pack(fill=tk.X)
+        self.roleplay_nudge_panel.pack_forget()
 
         # ---- Card: Panjang Dialog ----
-        card = make_card(scroll_inner)
+        card = make_card(self.roleplay_dialog_panel)
         card.pack(fill=tk.X, padx=28, pady=(0, 14))
         inner = tk.Frame(card, bg=PALETTE["surface"])
         inner.pack(fill=tk.X, padx=20, pady=18)
@@ -657,7 +682,7 @@ class BotMonitorGUI:
         page.bind("<Configure>", lambda _e: _sync_wraplength())
         _sync_wraplength()
 
-        self._build_nudge_card(scroll_inner)
+        self._build_nudge_card(self.roleplay_nudge_panel)
 
         return page
 
@@ -1449,6 +1474,21 @@ class BotMonitorGUI:
             self.nudge_adv_toggle_btn.configure(text="▼  Sembunyikan Lanjutan")
             self.nudge_adv_expanded.set(True)
 
+    def _on_roleplay_submenu_changed(self, value: Optional[str] = None) -> None:
+        """Tampilkan panel submenu yang dipilih; panel lain disembunyikan.
+
+        Nilai widget (StringVar/BooleanVar/Entry) tidak di-reset, sehingga
+        berpindah submenu tidak menghilangkan perubahan yang belum disimpan.
+        """
+        if value is not None:
+            self.roleplay_submenu_var.set(value)
+        if self.roleplay_submenu_var.get() == "dialog":
+            self.roleplay_dialog_panel.pack(fill=tk.X)
+            self.roleplay_nudge_panel.pack_forget()
+        else:
+            self.roleplay_nudge_panel.pack(fill=tk.X)
+            self.roleplay_dialog_panel.pack_forget()
+
     def show_dashboard(self) -> None:
         self.dashboard_page.tkraise()
 
@@ -1456,6 +1496,7 @@ class BotMonitorGUI:
         self.dialogue_length_var.set(get_dialogue_length())
         self._refresh_length_chips()
         self.roleplay_status_var.set("")
+        self._on_roleplay_submenu_changed()
         self.roleplay_page.tkraise()
 
     def _select_dialogue_length(self, value: str) -> None:
