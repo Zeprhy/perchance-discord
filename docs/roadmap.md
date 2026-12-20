@@ -12,7 +12,16 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - **Pengalaman RP multi-karakter (Opsi A + C)**: scene adegan bersama per channel (`core/scene.py` + `SceneCoordinator`), injeksi konteks scene ke prompt (`core/group.py`, `core/bot.py`), inisiatif proaktif 1+ karakter dengan varian invite/text/solo, percakapan pasangan karakter, dan event adegan acak, command `!scene` dan `!event` — commit `1e4d39b`, `c86356d`, `8785bd5`, `76b8162`, `b7b589c` + wiring & dokumen.
 - **Nudge — Kontrol Interaksi Otomatis per-Channel (GUI)**: `core/nudge_settings.py` (`NudgeSettings` + `NudgeSettingsStore` via `StateStore`), `ui/nudge_view.py` (`NudgeView` select menu + tombol + modal advanced), `commands/nudge.py` (`!nudge`), wiring `core/app.py` + `core/group.py` (`nudge_store`, `apply_nudge_settings`) — commit `3c39f27`, `fd8303e`, `8d8aa23`, `b04287e`, `d107855`, `28f56a6`, `4629c96` + dokumen.
 
-Tidak ada item roadmap yang tersisa.
+## Item baru: Interaksi Multi-Karakter & Sinkronisasi Nudge
+
+| # | Item | Deskripsi |
+|---|------|-----------|
+| M1 | Perbaikan `_find_targets` prioritas mention/reply | Karakter tidak lagi men-target semua nama yang muncul secara buta; mention/reply menjadi prioritas utama. |
+| M2 | Perintah `!bicara` / `!ajak` | User dapat secara eksplen menyuruh karakter A berbicara dengan karakter B (sumber + target terarah). |
+| M3 | Sinkronisasi nudge/proaktif dengan scene konteks | Inisiatif proaktif mempertimbangkan scene aktif dan pasangan karakter dalam adegan yang sama. |
+| M4 | Tes regresi interaksi karakter-karakter | Pastikan `maybe_schedule_reactions`, `group_visited`, dan cooldown tidak merusak perilaku yang sudah ada. |
+| M5 | Full regression + roadmap | Root pytest, bridge pytest, py_compile, scan_secrets; update `docs/roadmap.md`. |
+
 
 ---
 
