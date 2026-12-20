@@ -43,7 +43,8 @@ class StateStore:
             data.setdefault(key, value)
         return data
 
-    def save(self, state: dict[str, Any]) -> None:
+    def save(self, state: dict[str, Any]) -> bool:
+        """Simpan state secara atomic. Kembalikan True saat berhasil, False saat gagal."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = self.path.with_name(self.path.name + ".tmp")
         try:
@@ -52,12 +53,14 @@ class StateStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp_path, self.path)
+            return True
         except OSError as exc:
             logger.error("[STATE] Gagal menyimpan %s: %s", self.path.name, exc)
             try:
                 tmp_path.unlink(missing_ok=True)
             except OSError:
                 pass
+            return False
 
     def _backup_corrupt(self, exc: Exception) -> None:
         backup = self.path.with_name(f"{self.path.name}.corrupt-{int(time.time())}")

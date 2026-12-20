@@ -39,3 +39,25 @@ def test_state_corrupt_file_is_backed_up_and_reset(tmp_path):
     backups = list(tmp_path.glob("state.json.corrupt-*"))
     assert len(backups) == 1
     assert backups[0].read_text(encoding="utf-8") == "{bukan json"
+
+
+def test_state_store_save_returns_true_on_success(tmp_path):
+    from core.state import StateStore
+
+    path = tmp_path / "state.json"
+    store = StateStore(path)
+    result = store.save({"channels": {}})
+    assert result is True
+
+
+def test_state_store_save_returns_false_on_write_failure(tmp_path, monkeypatch):
+    from core.state import StateStore
+
+    path = tmp_path / "state.json"
+    store = StateStore(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(
+        "os.replace", lambda *a, **k: (_ for _ in ()).throw(OSError("denied"))
+    )
+    result = store.save({"channels": {}})
+    assert result is False
