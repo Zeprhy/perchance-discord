@@ -1,5 +1,7 @@
 from datetime import datetime
 
+import tkinter as tk
+
 from tools import monitor
 from tools.runtime_models import (
     STATE_BRIDGE_UNAVAILABLE,
@@ -52,3 +54,73 @@ def test_monitor_state_labels_lengkap_untuk_semua_state_runtime():
     assert monitor.STATE_LABELS[STATE_CRASHED] == "crash"
     assert monitor.STATE_LABELS[STATE_RECOVERY] == "pulih otomatis"
     assert monitor.STATE_LABELS[STATE_BRIDGE_UNAVAILABLE] == "bridge putus"
+
+
+def test_monitor_nudge_symbols_tersedia():
+    assert hasattr(monitor, "NudgeSettingsStore")
+    assert hasattr(monitor, "NudgeSettings")
+
+
+def _make_gui(tmp_path, monkeypatch):
+    """Buat BotMonitorGUI dengan nudge_store menunjuk ke path temp."""
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    return root, gui
+
+
+def test_monitor_nudge_save_load_reset_roundtrip(tmp_path, monkeypatch):
+    root, gui = _make_gui(tmp_path, monkeypatch)
+    try:
+        gui.nudge_channel_var.set("11111")
+        gui.nudge_talkativeness_var.set("very_talkative")
+        gui.nudge_freq_var.set("frequent")
+        for key in (
+            "allow_character_to_character",
+            "allow_character_to_user",
+            "allow_solo_activity",
+            "allow_random_scene_events",
+        ):
+            gui.nudge_bool_vars[key].set(True)
+        gui.nudge_adv_vars["idle_seconds"].set("120")
+        gui.nudge_adv_vars["cooldown"].set("200")
+        gui.nudge_adv_vars["max_per_hour"].set("2")
+        gui.nudge_adv_vars["min_scene_event_interval"].set("45")
+        gui._save_nudge_settings()
+        # Memuat kembali harus mencerminkan yang disimpan.
+        gui._load_nudge_settings()
+        assert gui.nudge_talkativeness_var.get() == "very_talkative"
+        assert gui.nudge_freq_var.get() == "frequent"
+        assert gui.nudge_adv_vars["idle_seconds"].get() == "120.0"
+        assert gui.nudge_bool_vars["allow_character_to_character"].get() is True
+        # Reset kembali ke default.
+        gui._reset_nudge_settings()
+        assert gui.nudge_talkativeness_var.get() == "balanced"
+        assert gui.nudge_freq_var.get() == "occasional"
+    finally:
+        root.destroy()
+
+
+def test_monitor_nudge_custom_talkativeness_simpan_dan_validasi(tmp_path, monkeypatch):
+    root, gui = _make_gui(tmp_path, monkeypatch)
+    try:
+        gui.nudge_channel_var.set("22222")
+        gui.nudge_talkativeness_var.set("custom")
+        gui.nudge_talkativeness_custom_var.set("70")
+        gui.nudge_adv_vars["idle_seconds"].set("180")
+        gui.nudge_adv_vars["cooldown"].set("300")
+        gui.nudge_adv_vars["max_per_hour"].set("3")
+        gui.nudge_adv_vars["min_scene_event_interval"].set("60")
+        gui._save_nudge_settings()
+        gui._load_nudge_settings()
+        assert gui.nudge_talkativeness_var.get() == "custom"
+        assert gui.nudge_talkativeness_custom_var.get() == "70"
+
+        # Nilai di luar 0-100 ditolak, settings tidak berubah.
+        gui.nudge_talkativeness_custom_var.set("150")
+        gui._save_nudge_settings()
+        gui._load_nudge_settings()
+        assert gui.nudge_talkativeness_custom_var.get() == "70"
+    finally:
+        root.destroy()

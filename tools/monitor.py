@@ -20,9 +20,16 @@ if str(BASE_DIR) not in sys.path:
 
 from core.config import (  # noqa: E402
     BRIDGE_STARTUP_WAIT_SECONDS as CONFIG_BRIDGE_WAIT_SECONDS,
+    HISTORY_DIR,
     LOGS_DIR,
     PERCHANCE_API_URL,
     PERCHANCE_BEARER_TOKEN,
+)
+from core.nudge_settings import (  # noqa: E402
+    NudgeSettings,
+    NudgeSettingsStore,
+    SCENE_EVENT_FREQUENCY_CHANCE,
+    TALKATIVENESS_PROBABILITY,
 )
 from core.runtime_settings import (  # noqa: E402
     DIALOGUE_LENGTH_LABELS,
@@ -257,6 +264,13 @@ class BotMonitorGUI:
         self.preflight_var = tk.StringVar(value="Validasi belum dijalankan.")
         self.runtime_active_label: Optional[tk.Label] = None
         self.preflight_label: Optional[tk.Label] = None
+
+        # Nudge: shared store yang sama dengan RPGroupCoordinator (via JSON),
+        # sehingga pengaturan GUI bertahan dan diterapkan oleh bot tanpa restart.
+        self.nudge_store = NudgeSettingsStore(HISTORY_DIR / "nudge_settings.json")
+        self.nudge_channel_var = tk.StringVar(value="")
+        self.nudge_status_var = tk.StringVar(value="")
+        self.nudge_widgets: dict[str, Any] = {}
 
         self.page_host = tk.Frame(root, bg=PALETTE["bg"])
         self.page_host.pack(fill=tk.BOTH, expand=True)
@@ -624,7 +638,424 @@ class BotMonitorGUI:
             wraplength=370,
         ).pack(fill=tk.X, padx=26, pady=(6, 0))
 
+        self._build_nudge_card(page)
+
         return page
+
+    # ------------------------------------------------------------------ nudge
+
+    def _build_nudge_card(self, page: tk.Frame) -> None:
+        """Kartu pengaturan Nudge per-channel (kontrol interaksi otomatis)."""
+        card = make_card(page)
+        card.pack(fill=tk.X, padx=22, pady=(0, 12))
+        inner = tk.Frame(card, bg=PALETTE["surface"])
+        inner.pack(fill=tk.X, padx=16, pady=14)
+
+        tk.Label(
+            inner,
+            text="Nudge — Interaksi Otomatis per-Channel",
+            bg=PALETTE["surface"],
+            fg=PALETTE["text"],
+            font=(FONT_FAMILY, 10, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        tk.Label(
+            inner,
+            text="Atur seberapa aktif karakter berinisiatif dan seberapa sering event adegan muncul.",
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+            justify="left",
+            wraplength=340,
+        ).pack(anchor="w", fill=tk.X, pady=(2, 10))
+
+        # Baris channel ID.
+        chan_row = tk.Frame(inner, bg=PALETTE["surface"])
+        chan_row.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(
+            chan_row,
+            text="Channel ID:",
+            bg=PALETTE["surface"],
+            fg=PALETTE["text"],
+            font=(FONT_FAMILY, 9),
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        chan_entry = tk.Entry(
+            chan_row,
+            textvariable=self.nudge_channel_var,
+            font=(FONT_FAMILY, 9),
+            width=20,
+        )
+        chan_entry.pack(side=tk.LEFT, padx=(6, 6))
+        make_button(
+            chan_row,
+            "Muat",
+            self._load_nudge_settings,
+            variant="secondary",
+            pady=2,
+        ).pack(side=tk.LEFT)
+        self.nudge_widgets["chan_entry"] = chan_entry
+
+        # Main toggle.
+        self.nudge_toggle_btn = make_button(
+            inner,
+            "🔔 Nyalakan Nudge",
+            self._toggle_nudge_enabled,
+            variant="success",
+        )
+        self.nudge_toggle_btn.pack(fill=tk.X, pady=(0, 8))
+
+        # Talkativeness (5 preset + custom 0-100).
+        talk_row = tk.Frame(inner, bg=PALETTE["surface"])
+        talk_row.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(
+            talk_row,
+            text="Talkativeness:",
+            bg=PALETTE["surface"],
+            fg=PALETTE["text"],
+            font=(FONT_FAMILY, 9),
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        self.nudge_talkativeness_var = tk.StringVar(value="balanced")
+        talk_opts = list(TALKATIVENESS_PROBABILITY.keys()) + ["custom"]
+        self.nudge_talkativeness_menu = tk.OptionMenu(
+            talk_row,
+            self.nudge_talkativeness_var,
+            *talk_opts,
+            command=self._on_talkativeness_changed,
+        )
+        self.nudge_talkativeness_menu.configure(
+            font=(FONT_FAMILY, 9),
+            bg=PALETTE["surface_alt"],
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            width=14,
+        )
+        self.nudge_talkativeness_menu.pack(side=tk.LEFT, padx=(6, 0))
+        self.nudge_talkativeness_custom_var = tk.StringVar(value="")
+        self.nudge_talkativeness_custom_entry = tk.Entry(
+            talk_row,
+            textvariable=self.nudge_talkativeness_custom_var,
+            font=(FONT_FAMILY, 9),
+            width=6,
+        )
+        self.nudge_talkativeness_custom_entry.pack(side=tk.LEFT, padx=(8, 0))
+        tk.Label(
+            talk_row,
+            text="(0-100)",
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+        ).pack(side=tk.LEFT, padx=(4, 0))
+
+        # Frekuensi event adegan.
+        freq_row = tk.Frame(inner, bg=PALETTE["surface"])
+        freq_row.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(
+            freq_row,
+            text="Frekuensi Event Adegan:",
+            bg=PALETTE["surface"],
+            fg=PALETTE["text"],
+            font=(FONT_FAMILY, 9),
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        self.nudge_freq_var = tk.StringVar(value="occasional")
+        freq_opts = list(SCENE_EVENT_FREQUENCY_CHANCE.keys())
+        self.nudge_freq_menu = tk.OptionMenu(
+            freq_row,
+            self.nudge_freq_var,
+            *freq_opts,
+        )
+        self.nudge_freq_menu.configure(
+            font=(FONT_FAMILY, 9),
+            bg=PALETTE["surface_alt"],
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            width=14,
+        )
+        self.nudge_freq_menu.pack(side=tk.LEFT, padx=(6, 0))
+
+        # Perilaku interaksi (4 toggle boolean).
+        inter_row = tk.Frame(inner, bg=PALETTE["surface"])
+        inter_row.pack(fill=tk.X, pady=(8, 6))
+        tk.Label(
+            inter_row,
+            text="Perilaku Interaksi:",
+            bg=PALETTE["surface"],
+            fg=PALETTE["text"],
+            font=(FONT_FAMILY, 9, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        self.nudge_bool_vars: dict[str, tk.BooleanVar] = {}
+        bool_keys = (
+            "allow_character_to_character",
+            "allow_character_to_user",
+            "allow_solo_activity",
+            "allow_random_scene_events",
+        )
+        bool_labels = {
+            "allow_character_to_character": "Karakter-Karakter",
+            "allow_character_to_user": "Karakter-User",
+            "allow_solo_activity": "Solo Activity",
+            "allow_random_scene_events": "Event Acak",
+        }
+        bool_chips = tk.Frame(inter_row, bg=PALETTE["surface"])
+        bool_chips.pack(anchor="w", fill=tk.X, pady=(4, 0))
+        for key in bool_keys:
+            var = tk.BooleanVar(value=True)
+            self.nudge_bool_vars[key] = var
+            chk = tk.Checkbutton(
+                bool_chips,
+                text=bool_labels[key],
+                variable=var,
+                bg=PALETTE["surface"],
+                fg=PALETTE["text"],
+                font=(FONT_FAMILY, 8),
+                selectcolor=PALETTE["surface_alt"],
+                activebackground=PALETTE["surface"],
+                activeforeground=PALETTE["text"],
+                highlightthickness=0,
+                bd=0,
+            )
+            chk.pack(side=tk.LEFT, padx=(0, 10))
+
+        # Advanced settings.
+        adv_row = tk.Frame(inner, bg=PALETTE["surface"])
+        adv_row.pack(fill=tk.X, pady=(8, 6))
+        tk.Label(
+            adv_row,
+            text="Advanced:",
+            bg=PALETTE["surface"],
+            fg=PALETTE["text"],
+            font=(FONT_FAMILY, 9, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        self.nudge_adv_vars: dict[str, tk.StringVar] = {}
+        adv_entries = [
+            ("Idle (s)", "idle_seconds", "180"),
+            ("Cooldown (s)", "cooldown", "300"),
+            ("Maks/Jam", "max_per_hour", "3"),
+            ("Jeda Min Event (s)", "min_scene_event_interval", "60"),
+        ]
+        adv_chips = tk.Frame(adv_row, bg=PALETTE["surface"])
+        adv_chips.pack(anchor="w", fill=tk.X, pady=(4, 0))
+        for label, key, default in adv_entries:
+            var = tk.StringVar(value=default)
+            self.nudge_adv_vars[key] = var
+            sub = tk.Frame(adv_chips, bg=PALETTE["surface"])
+            sub.pack(side=tk.LEFT, padx=(0, 12))
+            tk.Label(
+                sub,
+                text=label,
+                bg=PALETTE["surface"],
+                fg=PALETTE["text"],
+                font=(FONT_FAMILY, 8),
+                anchor="w",
+            ).pack(anchor="w")
+            tk.Entry(
+                sub,
+                textvariable=var,
+                font=(FONT_FAMILY, 8),
+                width=6,
+            ).pack(anchor="w", pady=(1, 0))
+
+        # Tombol aksi + status.
+        action_row = tk.Frame(inner, bg=PALETTE["surface"])
+        action_row.pack(fill=tk.X, pady=(10, 0))
+        make_button(
+            action_row,
+            "💾 Simpan",
+            self._save_nudge_settings,
+            variant="primary",
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        make_button(
+            action_row,
+            "🔄 Reset ke Default",
+            self._reset_nudge_settings,
+            variant="secondary",
+        ).pack(side=tk.LEFT)
+
+        self.nudge_status_label = tk.Label(
+            inner,
+            textvariable=self.nudge_status_var,
+            bg=PALETTE["surface"],
+            fg=PALETTE["success"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+            justify="left",
+            wraplength=340,
+        )
+        self.nudge_status_label.pack(fill=tk.X, pady=(8, 0))
+
+    def _set_nudge_status(self, msg: str, color_name: str = "success") -> None:
+        self.nudge_status_var.set(msg)
+        color = {
+            "success": PALETTE["success"],
+            "warning": PALETTE["warning"],
+            "danger": PALETTE["danger"],
+            "muted": PALETTE["muted"],
+        }.get(color_name, PALETTE["muted"])
+        if self.nudge_status_label is not None:
+            self.nudge_status_label.config(fg=color)
+
+    def _current_channel_id(self) -> Optional[int]:
+        text = (self.nudge_channel_var.get() or "").strip()
+        if not text:
+            return None
+        try:
+            return int(text)
+        except ValueError:
+            return None
+
+    def _load_nudge_settings(self) -> None:
+        channel_id = self._current_channel_id()
+        if channel_id is None:
+            self._set_nudge_status(
+                "Masukkan Channel ID yang valid (angka).", "warning"
+            )
+            return
+        settings = self.nudge_store.get(channel_id)
+        self.nudge_talkativeness_var.set(settings.talkativeness)
+        if (
+            settings.talkativeness == "custom"
+            and settings.talkativeness_value is not None
+        ):
+            self.nudge_talkativeness_custom_var.set(
+                str(settings.talkativeness_value)
+            )
+        else:
+            self.nudge_talkativeness_custom_var.set("")
+        self.nudge_freq_var.set(settings.scene_event_frequency)
+        for key, bvar in self.nudge_bool_vars.items():
+            bvar.set(getattr(settings, key))
+        self.nudge_adv_vars["idle_seconds"].set(str(settings.idle_seconds))
+        self.nudge_adv_vars["cooldown"].set(str(settings.cooldown))
+        self.nudge_adv_vars["max_per_hour"].set(str(settings.max_per_hour))
+        self.nudge_adv_vars[
+            "min_scene_event_interval"
+        ].set(str(settings.min_scene_event_interval))
+        enabled_label = (
+            "🔕 Matikan Nudge" if settings.enabled else "🔔 Nyalakan Nudge"
+        )
+        self.nudge_toggle_btn.configure(text=enabled_label)
+        self._set_nudge_status(f"Pengaturan channel {channel_id} dimuat.", "muted")
+
+    def _toggle_nudge_enabled(self) -> None:
+        channel_id = self._current_channel_id()
+        if channel_id is None:
+            self._set_nudge_status(
+                "Masukkan Channel ID yang valid (angka).", "warning"
+            )
+            return
+        settings = self.nudge_store.get(channel_id)
+        settings.enabled = not settings.enabled
+        self.nudge_store.set(channel_id, settings)
+        enabled_label = (
+            "🔕 Matikan Nudge" if settings.enabled else "🔔 Nyalakan Nudge"
+        )
+        self.nudge_toggle_btn.configure(text=enabled_label)
+        self._set_nudge_status(
+            f"Nudge {'diaktifkan' if settings.enabled else 'dinonaktifkan'} untuk channel {channel_id}.",
+            "success",
+        )
+
+    def _save_nudge_settings(self) -> None:
+        channel_id = self._current_channel_id()
+        if channel_id is None:
+            self._set_nudge_status(
+                "Masukkan Channel ID yang valid (angka).", "warning"
+            )
+            return
+        settings = self.nudge_store.get(channel_id)
+        settings.talkativeness = self.nudge_talkativeness_var.get()
+        if settings.talkativeness == "custom":
+            raw = (self.nudge_talkativeness_custom_var.get() or "").strip()
+            if raw:
+                try:
+                    val = int(raw)
+                except ValueError:
+                    self._set_nudge_status(
+                        "Talkativeness custom harus angka 0-100.", "warning"
+                    )
+                    return
+                if val < 0 or val > 100:
+                    self._set_nudge_status(
+                        "Talkativeness custom harus antara 0 dan 100.", "warning"
+                    )
+                    return
+                settings.talkativeness_value = val
+            else:
+                settings.talkativeness_value = None
+        else:
+            settings.talkativeness_value = None
+        settings.scene_event_frequency = self.nudge_freq_var.get()
+        for key, bvar in self.nudge_bool_vars.items():
+            setattr(settings, key, bvar.get())
+        try:
+            settings.idle_seconds = float(
+                self.nudge_adv_vars["idle_seconds"].get() or "180"
+            )
+            settings.cooldown = float(self.nudge_adv_vars["cooldown"].get() or "300")
+            settings.max_per_hour = int(
+                self.nudge_adv_vars["max_per_hour"].get() or "3"
+            )
+            settings.min_scene_event_interval = float(
+                self.nudge_adv_vars["min_scene_event_interval"].get() or "60"
+            )
+        except ValueError:
+            self._set_nudge_status("Nilai advanced harus berupa angka.", "warning")
+            return
+        if settings.idle_seconds < 10:
+            self._set_nudge_status("Idle duration minimal 10 detik.", "warning")
+            return
+        if settings.max_per_hour < 1 or settings.max_per_hour > 24:
+            self._set_nudge_status(
+                "Maks interaksi per jam harus 1-24.", "warning"
+            )
+            return
+        if settings.min_scene_event_interval < 0:
+            self._set_nudge_status("Jeda scene event tidak boleh negatif.", "warning")
+            return
+        self.nudge_store.set(channel_id, settings)
+        self._set_nudge_status(
+            f"Pengaturan Nudge channel {channel_id} tersimpan.", "success"
+        )
+
+    def _reset_nudge_settings(self) -> None:
+        channel_id = self._current_channel_id()
+        if channel_id is None:
+            self._set_nudge_status(
+                "Masukkan Channel ID yang valid (angka).", "warning"
+            )
+            return
+        self.nudge_store.reset(channel_id)
+        settings = self.nudge_store.get(channel_id)
+        self.nudge_talkativeness_var.set(settings.talkativeness)
+        self.nudge_talkativeness_custom_var.set("")
+        self.nudge_freq_var.set(settings.scene_event_frequency)
+        for key, bvar in self.nudge_bool_vars.items():
+            bvar.set(getattr(settings, key))
+        self.nudge_adv_vars["idle_seconds"].set(str(settings.idle_seconds))
+        self.nudge_adv_vars["cooldown"].set(str(settings.cooldown))
+        self.nudge_adv_vars["max_per_hour"].set(str(settings.max_per_hour))
+        self.nudge_adv_vars[
+            "min_scene_event_interval"
+        ].set(str(settings.min_scene_event_interval))
+        enabled_label = (
+            "🔕 Matikan Nudge" if settings.enabled else "🔔 Nyalakan Nudge"
+        )
+        self.nudge_toggle_btn.configure(text=enabled_label)
+        self._set_nudge_status(f"Channel {channel_id} kembali ke default .env.", "muted")
+
+    def _on_talkativeness_changed(self, value: str) -> None:
+        if value == "custom":
+            self.nudge_talkativeness_custom_entry.focus_set()
+        else:
+            self.nudge_talkativeness_custom_var.set("")
 
     def show_dashboard(self) -> None:
         self.dashboard_page.tkraise()
