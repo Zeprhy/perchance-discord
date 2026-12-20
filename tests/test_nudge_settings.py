@@ -1,0 +1,51 @@
+from core.nudge_settings import NudgeSettings, NudgeSettingsStore
+
+
+def test_default_settings_from_env_when_no_override():
+    store = NudgeSettingsStore(state_path=None)
+    s = store.get(12345)
+    assert s.enabled is True  # GROUP_PROACTIVE_ENABLED default true
+    assert s.talkativeness == "balanced"
+    assert s.scene_event_frequency == "occasional"
+
+
+def test_set_and_get_roundtrip():
+    store = NudgeSettingsStore(state_path=None)
+    s = NudgeSettings(enabled=False, talkativeness="silent")
+    store.set(12345, s)
+    got = store.get(12345)
+    assert got.enabled is False
+    assert got.talkativeness == "silent"
+
+
+def test_reset_removes_override():
+    store = NudgeSettingsStore(state_path=None)
+    store.set(12345, NudgeSettings(enabled=False))
+    store.reset(12345)
+    got = store.get(12345)
+    assert got.enabled is True  # back to default
+
+
+def test_effective_enabled_respects_global_env_false():
+    store = NudgeSettingsStore(state_path=None)
+    store.set(12345, NudgeSettings(enabled=True))
+    # Simulasi: global env false -> effective enabled harus False
+    assert store.effective_enabled(12345, global_proactive_enabled=False) is False
+
+
+def test_initiative_probability_by_talkativeness():
+    store = NudgeSettingsStore(state_path=None)
+    assert store.initiative_probability(1, talkativeness="silent") == 0.05
+    assert store.initiative_probability(1, talkativeness="shy") == 0.25
+    assert store.initiative_probability(1, talkativeness="balanced") == 0.50
+    assert store.initiative_probability(1, talkativeness="talkative") == 0.75
+    assert store.initiative_probability(1, talkativeness="very_talkative") == 0.95
+    assert store.initiative_probability(1, talkativeness="custom", value=30) == 0.30
+
+
+def test_scene_event_chance_by_frequency():
+    store = NudgeSettingsStore(state_path=None)
+    assert store.scene_event_chance(1, frequency="rare") == 0.10
+    assert store.scene_event_chance(1, frequency="occasional") == 0.35
+    assert store.scene_event_chance(1, frequency="frequent") == 0.60
+    assert store.scene_event_chance(1, frequency="very_frequent") == 0.85
