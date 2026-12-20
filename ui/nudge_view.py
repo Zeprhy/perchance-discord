@@ -16,6 +16,7 @@ TALKATIVENESS_LABELS: dict[str, str] = {
     "balanced": "⚖️ Balanced",
     "talkative": "🗣️ Talkative",
     "very_talkative": "💬 Very Talkative",
+    "custom": "🔢 Custom",
 }
 
 SCENE_EVENT_LABELS: dict[str, str] = {
@@ -61,11 +62,19 @@ class NudgeAdvancedModal(discord.ui.Modal, title="Pengaturan Lanjutan Nudge"):
             min_length=1,
             max_length=6,
         )
+        self.talkativeness_custom = discord.ui.TextInput(
+            label="Talkativeness custom (0-100, kosongkan untuk preset)",
+            placeholder="70",
+            required=False,
+            min_length=1,
+            max_length=3,
+        )
 
         self.add_item(self.idle_seconds)
         self.add_item(self.cooldown)
         self.add_item(self.max_per_hour)
         self.add_item(self.min_scene_event_interval)
+        self.add_item(self.talkativeness_custom)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         try:
@@ -95,11 +104,32 @@ class NudgeAdvancedModal(discord.ui.Modal, title="Pengaturan Lanjutan Nudge"):
             )
             return
 
+        # Talkativeness custom (opsional, 0-100)
+        custom_raw = (self.talkativeness_custom.value or "").strip()
+        if custom_raw:
+            try:
+                custom_val = int(custom_raw)
+            except ValueError:
+                await interaction.response.send_message(
+                    "❌ Talkativeness custom harus berupa angka 0-100.", ephemeral=True
+                )
+                return
+            if custom_val < 0 or custom_val > 100:
+                await interaction.response.send_message(
+                    "❌ Talkativeness custom harus antara 0 dan 100.", ephemeral=True
+                )
+                return
+        else:
+            custom_val = None
+
         settings = self.view._collect_settings_from_ui()
         settings.idle_seconds = idle
         settings.cooldown = cool
         settings.max_per_hour = maxhp
         settings.min_scene_event_interval = min_sei
+        if custom_val is not None:
+            settings.talkativeness = "custom"
+            settings.talkativeness_value = custom_val
         self.view._save_settings(int(self.view.channel_id), settings)
         await interaction.response.edit_message(embed=self.view.build_embed(), view=self.view)
         await interaction.followup.send(
@@ -271,6 +301,29 @@ class NudgeView(discord.ui.View):
             return True  # DM: izinkan
         return bool(guild_perms_administrator or channel_perms_manage_channels)
 
+    def _check_permission(self, interaction: Any) -> bool:
+        """Ekstrak permission dari interaction dan jalankan _has_permission."""
+        guild = getattr(interaction, "guild", None)
+        guild_perms_admin = False
+        channel_perms_manage = False
+        if guild is not None:
+            guild_perms = getattr(interaction, "guild_permissions", None)
+            guild_perms_admin = bool(
+                getattr(guild_perms, "administrator", False)
+            )
+            channel = getattr(interaction, "channel", None)
+            if channel is not None:
+                try:
+                    channel_perms = channel.permissions_for(getattr(interaction, "user", None))
+                    channel_perms_manage = bool(
+                        getattr(channel_perms, "manage_channels", False)
+                    )
+                except Exception:
+                    channel_perms_manage = False
+        return self._has_permission(
+            interaction, guild_perms_admin, channel_perms_manage
+        )
+
     def _collect_settings_from_ui(self) -> NudgeSettings:
         """Ambil settings saat ini dari store (UI callback akan memodifikasi)."""
         return self.store.get(self.channel_id)
@@ -282,6 +335,14 @@ class NudgeView(discord.ui.View):
 
     async def _on_select(self, interaction: discord.Interaction) -> None:
         if not await self._begin(interaction):
+            return
+        if not self._check_permission(interaction):
+            await interaction.response.send_message(
+                "❌ Anda tidak memiliki izin untuk mengubah pengaturan Nudge "
+                "(diperlukan administrator atau manage_channels).",
+                ephemeral=True,
+            )
+            self._busy = False
             return
         select = interaction.data.get("values", [None])[0] if interaction.data else None
         settings = self.store.get(self.channel_id)
@@ -395,6 +456,14 @@ class NudgeView(discord.ui.View):
 
     async def _on_toggle(self, interaction: discord.Interaction) -> None:
         if not await self._begin(interaction):
+            return
+        if not self._check_permission(interaction):
+            await interaction.response.send_message(
+                "❌ Anda tidak memiliki izin untuk mengubah pengaturan Nudge "
+                "(diperlukan administrator atau manage_channels).",
+                ephemeral=True,
+            )
+            self._busy = False
             return
         settings = self.store.get(self.channel_id)
         settings.enabled = not settings.enabled

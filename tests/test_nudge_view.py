@@ -135,3 +135,126 @@ async def test_reset_to_default_removes_override():
     await view._on_select(interaction)
     got = store.get(12345)
     assert got.enabled is True  # kembali ke default (.env)
+
+
+class _FakePerms:
+    def __init__(self, administrator=False, manage_channels=False):
+        self.administrator = administrator
+        self.manage_channels = manage_channels
+
+
+class _FakePermChannel:
+    def __init__(self, cid=12345, perms=None):
+        self.id = cid
+        self._perms = perms or _FakePerms()
+
+    def permissions_for(self, user):
+        return self._perms
+
+
+class _FakePermInteraction:
+    def __init__(
+        self,
+        values,
+        user_id=1,
+        guild_admin=False,
+        channel_manage=False,
+        dm=False,
+    ):
+        self.user = type("U", (), {"id": user_id, "bot": False})()
+        self.response = _FakeResponse()
+        self.channel = _FakePermChannel(12345, _FakePerms(guild_admin, channel_manage))
+        self.guild = None if dm else type("G", (), {})()
+        self.data = {"values": values}
+        self.followup = _FakeFollowup()
+        self.guild_permissions = _FakePerms(guild_admin, channel_manage)
+
+
+async def test_on_select_blocked_when_no_permission(monkeypatch):
+    """Non-admin tanpa manage_channels di guild harus diblokir oleh callback."""
+    store = _FakeStore()
+    view = NudgeView(store, channel_id=12345, invoker_id=1)
+    interaction = _FakePermInteraction(
+        values=["main_toggle"], user_id=5, guild_admin=False, channel_manage=False
+    )
+    await view._on_select(interaction)
+    # Settings tidak boleh berubah
+    assert store.get(12345).enabled is True
+
+
+async def test_on_select_allowed_when_administrator():
+    """Administrator di guild diizinkan mengubah pengaturan."""
+    store = _FakeStore()
+    view = NudgeView(store, channel_id=12345, invoker_id=5)
+    interaction = _FakePermInteraction(
+        values=["main_toggle"], user_id=5, guild_admin=True, channel_manage=False
+    )
+    await view._on_select(interaction)
+    assert store.get(12345).enabled is False  # toggled
+
+
+async def test_on_select_allowed_when_manage_channels():
+    """Pengguna dengan manage_channels di guild diizinkan."""
+    store = _FakeStore()
+    view = NudgeView(store, channel_id=12345, invoker_id=5)
+    interaction = _FakePermInteraction(
+        values=["main_toggle"], user_id=5, guild_admin=False, channel_manage=True
+    )
+    await view._on_select(interaction)
+    assert store.get(12345).enabled is False  # toggled
+
+
+async def test_on_select_allowed_in_dm_without_permission():
+    """DM diizinkan tanpa check guild permission."""
+    store = _FakeStore()
+    view = NudgeView(store, channel_id=12345, invoker_id=5)
+    interaction = _FakePermInteraction(
+        values=["main_toggle"], user_id=5, guild_admin=False, channel_manage=False, dm=True
+    )
+    await view._on_select(interaction)
+    assert store.get(12345).enabled is False  # toggled
+
+
+async def test_on_toggle_blocked_when_no_permission():
+    """Tombol toggle juga harus dihormati permission check."""
+    store = _FakeStore()
+    view = NudgeView(store, channel_id=12345, invoker_id=5)
+    interaction = _FakePermInteraction(
+        values=[], user_id=5, guild_admin=False, channel_manage=False
+    )
+    await view._on_toggle(interaction)
+    assert store.get(12345).enabled is True  # tidak berubah
+
+
+async def test_advanced_modal_sets_custom_talkativeness():
+    """Modal advanced dapat mengatur talkativeness custom 0-100."""
+    store = _FakeStore()
+    view = NudgeView(store, channel_id=12345, invoker_id=1)
+    modal = NudgeAdvancedModal(view)
+    interaction = _FakeModalInteraction(user_id=1)
+    modal.idle_seconds._value = "180"
+    modal.cooldown._value = "300"
+    modal.max_per_hour._value = "3"
+    modal.min_scene_event_interval._value = "60"
+    modal.talkativeness_custom._value = "70"
+    await modal.on_submit(interaction)
+    got = store.get(12345)
+    assert got.talkativeness == "custom"
+    assert got.talkativeness_value == 70
+    assert got.idle_seconds == 180.0
+
+
+async def test_advanced_modal_rejects_out_of_range_custom_talkativeness():
+    """Custom talkativeness di luar 0-100 ditolak."""
+    store = _FakeStore()
+    view = NudgeView(store, channel_id=12345, invoker_id=1)
+    modal = NudgeAdvancedModal(view)
+    interaction = _FakeModalInteraction(user_id=1)
+    modal.idle_seconds._value = "180"
+    modal.cooldown._value = "300"
+    modal.max_per_hour._value = "3"
+    modal.min_scene_event_interval._value = "60"
+    modal.talkativeness_custom._value = "150"
+    await modal.on_submit(interaction)
+    got = store.get(12345)
+    assert got.talkativeness != "custom"  # tidak berubah
