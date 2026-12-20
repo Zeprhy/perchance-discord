@@ -16,16 +16,7 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - **§2.1 Bridge connection pool**: `httpx.Limits` eksplisit di `PerchanceBridgeClient` dari env `BRIDGE_MAX_CONNECTIONS`/`BRIDGE_MAX_KEEPALIVE`, koneksi ditutup lewat `tutup()`.
 - **§2.2 Streaming cancellation di sisi klien**: `GenerationCancelled`/`GenerationToken` + `begin_generation`/`cancel_active`/`end_generation` di bridge client; token dicek sebelum request, tiap token, dan retry; `!regenerate` & tombol Regenerate membatalkan generasi aktif sebelum lock, tombol dinonaktifkan langsung.
 - **§4.2 Backup / restore script**: `tools/backup.py` (`create_backup`, `verify_backup`, manifest SHA-256, backup SQLite via `Connection.backup()`, `--dry-run`, `--retention`, `--include-env`) dan `tools/restore.py` (verifikasi checksum, ekstraksi aman, rollback atomik, `--force`).
-
----
-
-## 3. Developer Experience
-
-### 3.2 Regression / golden-master suite
-- Folder `tests/golden/` berisi pasangan `case.json` (prompt + context + config) dan `expected.txt`.
-- Default **offline**: bandingkan hasil dengan snapshot; mode live di-hidden di balik `RUN_LIVE_GOLDEN=1` agar tidak menggantikan test cepat.
-- Simpan seed/temperature bila bridge mendukung; laporan drift berupa diff ringkas bila model berubah.
-- Test: deteksi perubahan satu kata, skip otomatis bila env belum diset.
+- **§3.2 Regression / golden-master suite**: `tools/golden.py` (`render_case` deterministik dari prompt default, `run_case` dengan unified diff, `live_enabled` via `RUN_LIVE_GOLDEN`) + fixture `tests/golden/basic/`.
 
 ---
 

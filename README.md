@@ -308,6 +308,9 @@ python -m pytest -q
 
 Atau jalankan `pytest` langsung dari root proyek.
 
+Golden-master prompt offline ada di `tests/golden/` (`case.json` + `expected.txt`,
+dibandingkan via `tools/golden.py`). Mode live hanya aktif bila `RUN_LIVE_GOLDEN=1`.
+
 ## Backup & Restore
 
 ```powershell

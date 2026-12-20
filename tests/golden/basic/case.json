@@ -1,0 +1,22 @@
+{
+  "char_id": "seika",
+  "char_name": "Seika",
+  "user_name": "Ayu",
+  "user_persona": "Mahasiswa ramah yang suka kopi.",
+  "state": {
+    "affinity": 35,
+    "world_state": {
+      "location": "Kafe",
+      "time_of_day": "sore",
+      "atmosphere": "hangat dan tenang"
+    },
+    "mood": "Senang",
+    "energy": 80,
+    "trust": 20,
+    "jealousy": 0,
+    "outfit": "kardigan krem",
+    "mode": "santai"
+  },
+  "context_text": "Ayu baru saja memesan latte.",
+  "extra_instruction": "Balas dengan lembut."
+}
