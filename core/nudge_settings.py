@@ -123,10 +123,10 @@ class NudgeSettingsStore:
             if isinstance(raw, dict):
                 self._overrides[str(key)] = NudgeSettings.from_dict(raw)
 
-    def _save(self) -> None:
+    def _save(self) -> bool:
         if self._store is None:
-            return
-        self._store.save(
+            return True
+        return self._store.save(
             {
                 "channels": {
                     key: settings.as_dict()
@@ -166,15 +166,15 @@ class NudgeSettingsStore:
             return override
         return self._defaults()
 
-    def set(self, channel_id: Any, settings: NudgeSettings) -> None:
+    def set(self, channel_id: Any, settings: NudgeSettings) -> bool:
         key = self._key(channel_id)
         self._overrides[key] = settings
-        self._save()
+        return self._save()
 
-    def reset(self, channel_id: Any) -> None:
+    def reset(self, channel_id: Any) -> bool:
         key = self._key(channel_id)
         self._overrides.pop(key, None)
-        self._save()
+        return self._save()
 
     def effective_enabled(
         self, channel_id: Any, global_proactive_enabled: Optional[bool] = None

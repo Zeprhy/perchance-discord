@@ -77,3 +77,28 @@ def test_corrupt_json_falls_back_to_default():
         got = store.get(12345)
         assert got.enabled is True  # default
         assert got.talkativeness == "balanced"
+
+
+def test_nudge_store_set_returns_save_status(monkeypatch, tmp_path):
+    from core.nudge_settings import NudgeSettings, NudgeSettingsStore
+
+    path = tmp_path / "nudge_settings.json"
+    store = NudgeSettingsStore(state_path=path)
+    monkeypatch.setattr(
+        "os.replace", lambda *a, **k: (_ for _ in ()).throw(OSError("denied"))
+    )
+    result = store.set(12345, NudgeSettings(enabled=False))
+    assert result is False
+
+
+def test_nudge_store_reset_returns_save_status(monkeypatch, tmp_path):
+    from core.nudge_settings import NudgeSettings, NudgeSettingsStore
+
+    path = tmp_path / "nudge_settings.json"
+    store = NudgeSettingsStore(state_path=path)
+    store.set(12345, NudgeSettings(enabled=False))
+    monkeypatch.setattr(
+        "os.replace", lambda *a, **k: (_ for _ in ()).throw(OSError("denied"))
+    )
+    result = store.reset(12345)
+    assert result is False
