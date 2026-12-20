@@ -251,3 +251,26 @@ def test_nudge_scene_event_four_cards_preserve_enum(monkeypatch, tmp_path):
         assert len(gui.nudge_freq_cards) == 4
     finally:
         root.destroy()
+
+
+def test_nudge_interaction_behavior_grid_has_four_toggles(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        assert len(gui.nudge_bool_vars) == 4
+        assert set(gui.nudge_bool_vars) == {
+            "allow_character_to_character",
+            "allow_character_to_user",
+            "allow_solo_activity",
+            "allow_random_scene_events",
+        }
+        assert len(gui.nudge_bool_cells) == 4
+        for key, var in gui.nudge_bool_vars.items():
+            assert isinstance(var, tk.BooleanVar)
+            assert var.get() is True
+    finally:
+        root.destroy()

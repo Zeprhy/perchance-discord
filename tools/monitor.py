@@ -899,18 +899,31 @@ class BotMonitorGUI:
         self.nudge_freq_desc_label.pack(anchor="w", pady=(4, 0))
         self._refresh_nudge_freq_display()
 
-        # Perilaku interaksi (4 toggle boolean).
-        inter_row = tk.Frame(inner, bg=PALETTE["surface"])
-        inter_row.pack(fill=tk.X, pady=(12, 6))
+        # ---- 5. Perilaku Interaksi (4 toggle, grid 2 kolom lebar → 1 kolom sempit) ----
+        inter_section = tk.Frame(inner, bg=PALETTE["surface"])
+        inter_section.pack(fill=tk.X, pady=(12, 6))
+
         tk.Label(
-            inter_row,
+            inter_section,
             text="Perilaku Interaksi",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
             font=(FONT_FAMILY, 10, "bold"),
             anchor="w",
         ).pack(anchor="w")
+        tk.Label(
+            inter_section,
+            text="Aktifkan atau nonaktifkan jenis interaksi yang diizinkan bot.",
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+            justify="left",
+        ).pack(anchor="w", pady=(2, 8))
+
         self.nudge_bool_vars: dict[str, tk.BooleanVar] = {}
+        self.nudge_bool_chks: dict[str, tk.Checkbutton] = {}
+        self.nudge_bool_cells: dict[str, tk.Frame] = {}
         bool_keys = (
             "allow_character_to_character",
             "allow_character_to_user",
@@ -923,13 +936,24 @@ class BotMonitorGUI:
             "allow_solo_activity": "Solo Activity",
             "allow_random_scene_events": "Event Acak",
         }
-        bool_chips = tk.Frame(inter_row, bg=PALETTE["surface"])
-        bool_chips.pack(anchor="w", fill=tk.X, pady=(6, 0))
-        for key in bool_keys:
+        bool_descs = {
+            "allow_character_to_character": "Balasan antar karakter.",
+            "allow_character_to_user": "Balasan langsung ke user.",
+            "allow_solo_activity": "Aktivitas tanpa user lain.",
+            "allow_random_scene_events": "Event adegan secara acak.",
+        }
+        self.nudge_bool_breakpoint = 620
+
+        self.nudge_bool_grid = tk.Frame(inter_section, bg=PALETTE["surface"])
+        self.nudge_bool_grid.pack(fill=tk.X)
+
+        for i, key in enumerate(bool_keys):
             var = tk.BooleanVar(value=True)
             self.nudge_bool_vars[key] = var
+            cell = tk.Frame(self.nudge_bool_grid, bg=PALETTE["surface"])
+            self.nudge_bool_cells[key] = cell
             chk = tk.Checkbutton(
-                bool_chips,
+                cell,
                 text=bool_labels[key],
                 variable=var,
                 bg=PALETTE["surface"],
@@ -941,8 +965,38 @@ class BotMonitorGUI:
                 highlightthickness=0,
                 bd=0,
                 cursor="hand2",
+                anchor="w",
             )
-            chk.pack(side=tk.LEFT, padx=(0, 14))
+            chk.pack(anchor="w")
+            self.nudge_bool_chks[key] = chk
+            tk.Label(
+                cell,
+                text=bool_descs[key],
+                bg=PALETTE["surface"],
+                fg=PALETTE["muted"],
+                font=(FONT_FAMILY, 7),
+                anchor="w",
+                justify="left",
+            ).pack(anchor="w", pady=(1, 0))
+
+        def _relayout_bool_toggles(_event=None) -> None:
+            width = self.nudge_bool_grid.winfo_width()
+            cols = 2 if width > self.nudge_bool_breakpoint else 1
+            for i, key in enumerate(bool_keys):
+                row = i if cols == 1 else i // 2
+                col = 0 if cols == 1 else i % 2
+                self.nudge_bool_cells[key].grid(
+                    row=row, column=col, sticky="ew", padx=(0, 8), pady=2
+                )
+            if cols == 1:
+                self.nudge_bool_grid.grid_columnconfigure(0, weight=1)
+                self.nudge_bool_grid.grid_columnconfigure(1, weight=0)
+            else:
+                self.nudge_bool_grid.grid_columnconfigure(0, weight=1)
+                self.nudge_bool_grid.grid_columnconfigure(1, weight=1)
+
+        inner.bind("<Configure>", lambda _e: _relayout_bool_toggles())
+        _relayout_bool_toggles()
 
         # Advanced settings.
         adv_row = tk.Frame(inner, bg=PALETTE["surface"])
