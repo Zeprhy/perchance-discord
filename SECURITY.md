@@ -39,6 +39,9 @@ Jika kamu menemukan celah keamanan yang **spesifik pada kode repositori ini** (b
 
 - Token/secret **hanya** di `.env` (di-ignore git); image Docker tidak membawa `.env`,
   karakter, history, log, atau prompt aktif (diserahkan lewat volume/env_file)
+- Pemindaian secret lokal: `python -m tools.scan_secrets .` (deteksi token Discord,
+  bearer token; exit 1 bila ada temuan) dan workflow CI `.github/workflows/secret-scan.yml`
+  (gitleaks + scanner repo + `pip-audit -r requirements.txt`)
 - Bridge & data runtime (`bridge/`, `history/`, `characters/`, `logs/`) di-ignore git
 - Overlay prompt sensitif `behaviour/CharacterPrompt/*.txt` di-ignore git (template `.example` tetap di-track)
 - `PERCHANCE_BEARER_TOKEN` terpisah dari token Discord

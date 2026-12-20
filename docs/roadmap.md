@@ -8,6 +8,7 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - **Stability Batch A — Phase 1–3**: settings persistence (`runtime_mode`/dialog length), switching safety (Apply & Restart, rollback, konflik, PID basi/orphan), native lifecycle (health-gated bot start, generation guard, PID file v2 + ownership signature) — commit `e724ad2`.
 - **Stability Batch B — Phase 4 (Bridge Resilience)**: retry non-stream aman (`_is_safe_nonstream_retry` + rekonsiliasi balasan tersimpan via baseline message id, anti pesan dobel), POST `/messages` tanpa auto-retry, `_generate_retry` hanya retry 429, health terklasifikasi (`core/health.py`: reachable vs ready vs verified), atomic `add_messages` + `Database.transaction()` (BEGIN IMMEDIATE + write lock), stream queue bounded + cancel task saat client disconnect, `/v1/health` membedakan `status`/`ready`/`verified`/`browser_started`.
 - **Stability Batch B — Phase 5 (Observability & Performance)**: `check_health` mem-parse `ready`/`verified`/`browser_started` (top-level + backend fallback), state runtime baru `crashed`/`recovery`/`bridge_unavailable` + pemetaan overall, label GUI baru, log queue native dibatasi (drop terlama), monitor Tkinter: status/poll/health/stop dipindah ke worker thread + `root.after` (main thread bebas blocking), guard worker status & health in-flight, shutdown stop_all async.
+- **§4.1 Secret scanning di CI**: `tools/scan_secrets.py` (regex token Discord/Bearer, skip jalur runtime/sensitif) + workflow `.github/workflows/secret-scan.yml` (gitleaks, scanner repo, `pip-audit`); `git ls-files` diverifikasi bersih dari file sensitif.
 
 ---
 
@@ -79,13 +80,6 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 ---
 
 ## 4. Security & Ops
-
-### 4.1 Secret scanning di CI
-- Tambah workflow `.github/workflows/secret-scan.yml` memakai **gitleaks** (alternatif: trufflehog) pada `push`/`pull_request`, plus opsi `pip-audit` untuk dependency.
-- Pastikan pola ignore sudah mencakup semua jalur sensitif: `.env`, `.env.*` (kecuali `.env.example`), `*.token`, `behaviour/GlobalSystemPrompt.txt`, `behaviour/Trigger.txt`, `behaviour/UserPersona.txt`, `behaviour/CharacterPrompt/*.txt`, `bridge/`, `characters/*`, `history/*`, `logs/*`.
-- Verifikasi sekali dengan `git ls-files` bahwa tidak ada file sensitif yang pernah ter-commit; bila ada, rotasi kredensial sebelum menambah baseline.
-- Fallback bukan GitHub Actions: skrip lokal `tools/scan_secrets.py` (regex token Discord/Bearer + entropy ringan) bisa dijalankan sebelum commit; dokumentasikan di `SECURITY.md` bagian "Hardening Default".
-- Test: fixture berisi token palsu harus terdeteksi; `.env.example` tidak boleh terdeteksi.
 
 ### 4.2 Backup / restore script
 - `tools/backup.py` dan `tools/restore.py` (stdlib: `zipfile`, `hashlib`, `sqlite3`, `tempfile`).
