@@ -167,12 +167,18 @@ def make_scrollable(
     canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
     inner = tk.Frame(canvas, bg=PALETTE["bg"])
-    canvas.create_window((0, 0), window=inner, anchor="nw")
+    window_id = canvas.create_window((0, 0), window=inner, anchor="nw")
 
     def _update_scroll_region(_event=None) -> None:
         region = canvas.bbox("all")
         if region:
             canvas.configure(scrollregion=region)
+        # Rekangka lebar inner agar menyebar ke lebar canvas, sehingga konten
+        # dalamnya (label dengan wraplength) baru akan wrap dengan benar.
+        try:
+            canvas.itemconfig(window_id, width=canvas.winfo_width())
+        except tk.TclError:
+            pass
 
     def _on_mouse_wheel(event: Any) -> None:
         if event.num == 4:
@@ -243,4 +249,7 @@ def make_segmented_control(
         cards.append(card)
         card.pack(side=tk.LEFT, padx=4, pady=4, fill=tk.X, expand=True)
 
+    # Ekspos kartu agar pemanggil dapat menyegarkan sorotan dari luar
+    # (mis. ketika variabel variabel berubah melalui show_roleplay_page).
+    frame.segmented_cards = cards
     return frame

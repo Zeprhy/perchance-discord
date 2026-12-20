@@ -307,3 +307,20 @@ def test_nudge_action_area_has_save_reset_and_status(monkeypatch, tmp_path):
         assert gui.nudge_status_label is not None
     finally:
         root.destroy()
+
+
+def test_roleplay_page_responsive_on_configure(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        # Memicu configure untuk memastikan binding wraplength/grid
+        # dan scrollable canvas tidak gagal saat di-resize.
+        gui.roleplay_page.update_idletasks()
+        gui.root.update_idletasks()
+        assert gui.roleplay_page.winfo_children()
+    finally:
+        root.destroy()

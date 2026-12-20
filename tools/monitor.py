@@ -45,6 +45,7 @@ from tools.monitor_theme import (  # noqa: E402
     make_button,
     make_card,
     make_segmented_control,
+    make_scrollable,
 )
 from tools.runtime_base import check_health  # noqa: E402
 from tools.runtime_manager import RuntimeManager  # noqa: E402
@@ -511,8 +512,12 @@ class BotMonitorGUI:
         page = tk.Frame(self.page_host, bg=PALETTE["bg"])
         page.grid_columnconfigure(0, weight=1)
 
+        # Scrollable container agar konten tidak terpotong saat jendela kecil
+        # dan scrollbar vertikal muncul ketika melebihi viewport.
+        canvas, _scrollbar, scroll_inner = make_scrollable(page)
+
         # ---- Header: tombol Kembali + judul + keterangan ----
-        header = tk.Frame(page, bg=PALETTE["bg"])
+        header = tk.Frame(scroll_inner, bg=PALETTE["bg"])
         header.pack(fill=tk.X, padx=26, pady=(16, 0))
         make_button(
             header,
@@ -526,7 +531,7 @@ class BotMonitorGUI:
         ).pack(anchor="w")
 
         title_label = tk.Label(
-            page,
+            scroll_inner,
             text="Pengaturan Roleplay",
             bg=PALETTE["bg"],
             fg=PALETTE["text"],
@@ -536,7 +541,7 @@ class BotMonitorGUI:
         title_label.pack(fill=tk.X, padx=28, pady=(12, 2))
 
         desc_label = tk.Label(
-            page,
+            scroll_inner,
             text="Atur panjang dan gaya dialog karakter.",
             bg=PALETTE["bg"],
             fg=PALETTE["muted"],
@@ -547,7 +552,7 @@ class BotMonitorGUI:
         desc_label.pack(fill=tk.X, padx=28, pady=(0, 14))
 
         # ---- Card: Panjang Dialog ----
-        card = make_card(page)
+        card = make_card(scroll_inner)
         card.pack(fill=tk.X, padx=28, pady=(0, 14))
         inner = tk.Frame(card, bg=PALETTE["surface"])
         inner.pack(fill=tk.X, padx=20, pady=18)
@@ -641,7 +646,7 @@ class BotMonitorGUI:
         # ---- Dynamic wraplength agar teks tidak terpotong saat jendela di-resize ----
         def _sync_wraplength(_event=None) -> None:
             width = page.winfo_width()
-            wrap = max(250, width - 100)
+            wrap = max(250, width - 120)
             for lbl in (desc_label, section_desc, preview_label, status_label):
                 try:
                     lbl.configure(wraplength=wrap)
@@ -651,7 +656,7 @@ class BotMonitorGUI:
         page.bind("<Configure>", lambda _e: _sync_wraplength())
         _sync_wraplength()
 
-        self._build_nudge_card(page)
+        self._build_nudge_card(scroll_inner)
 
         return page
 
