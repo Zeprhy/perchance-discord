@@ -180,11 +180,14 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `GROUP_CHAIN_MAX_DEPTH` | `2` | Batas kedalaman reaksi berantai antar-karakter |
 | `GROUP_MAX_TARGETS_PER_REPLY` | `2` | Maksimal karakter yang bereaksi per balasan |
 | `GROUP_REACTION_COOLDOWN` | `12` | Jeda minimal (detik) reaksi ke karakter yang sama di channel |
-| `GROUP_PROACTIVE_ENABLED` | `false` | Inisiatif group RP: karakter memulai topik saat channel sepi (default mati) |
+| `GROUP_PROACTIVE_ENABLED` | `true` | Inisiatif group RP: karakter memulai topik saat channel sepi (1+ karakter, termasuk DM satu karakter) |
 | `GROUP_PROACTIVE_IDLE_SECONDS` | `180` | Lama channel tanpa aktivitas sebelum inisiatif boleh jalan |
 | `GROUP_PROACTIVE_COOLDOWN` | `300` | Jeda minimal (detik) antar inisiatif di channel yang sama |
 | `GROUP_PROACTIVE_MAX_PER_HOUR` | `3` | Kuota maksimal inisiatif per channel per jam |
 | `GROUP_PROACTIVE_CHECK_INTERVAL` | `30` | Interval loop pengecekan inisiatif (detik) |
+| `SCENE_EVENTS_ENABLED` | `true` | Event adegan bersama acak (cuaca/gangguan/suasana) |
+| `SCENE_EVENT_CHANCE` | `0.35` | Peluang event adegan acak tiap putaran inisiatif |
+| `PROACTIVE_PAIR_EVERY` | `3` | Tiap berapa putaran inisiatif dipakai percakapan pasangan karakter |
 | `ORPHAN_CLEANUP_ENABLED` | `true` | Bersihkan karakter/chat remote yatim saat bot utama startup |
 | `ORPHAN_CLEANUP_GRACE_SECONDS` | `60` | Remote yang lebih baru dari ini tidak dianggap orphan |
 | `ENERGY_DECAY_PER_TURN` | `2` | Pengurangan energi karakter tiap giliran RP |
@@ -211,7 +214,7 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 - `!relationship [±N|nilai]` (alias `!affinity`) — lihat affinity, sikap, dan matriks
   hubungan antar karakter; `+10`/`-5` mengubah relatif, angka mengubah absolut. Saat
   label naik ke `Dekat`, scene khusus terbuka.
-- `!ooc <tanya>` / `!scene <latar>` / `!timeskip <waktu>` — kontrol roleplay.
+- `!ooc <tanya>` / `!scene <lokasi | waktu | suasana>` / `!event [random|<deskripsi>]` / `!timeskip <waktu>` — kontrol roleplay dan scene adegan bersama.
 - `!schedule [list|add|apply|remove]` (alias `!calendar`) — kelola jadwal/event cerita:
   `!schedule add <judul> | <waktu> | <lokasi> | <suasana>`, `list`, `apply <nomor>`
   (menulis field non-kosong ke `world_state`), `remove <nomor>`.
@@ -250,10 +253,14 @@ channel sejak giliran terakhirnya. Bila balasan menyebut nama karakter lain (ata
 `@mention`), karakter tersebut dijadwalkan merespons dengan batas kedalaman, cooldown, dan
 maksimal target di atas agar percakapan tidak berputar tanpa henti.
 
-Bila `GROUP_PROACTIVE_ENABLED=true` dan ada minimal dua karakter, bot mengecek channel
-guild yang sudah sepi (bukan DM) lalu memilih satu karakter secara rotasi untuk memulai
-topik/inisiatif lewat generate yang sama tanpa mengirim pesan user palsu ke histori.
-Dibatasi kuota per jam, cooldown, dan jeda antar inisiatif; default mati.
+Bila `GROUP_PROACTIVE_ENABLED=true`, bot mengecek channel yang sudah sepi dan memilih satu
+karakter (1+ karakter, termasuk satu karakter di DM) untuk memulai inisiatif lewat generate
+yang sama tanpa mengirim pesan user palsu ke histori. Varian inisiatif berotasi: ajak user
+(`invite`), kirim pesan chat singkat (`text`), atau melakukan sesuatu sendirian (`solo`). Saat
+ada ≥2 karakter dan giliran inisiatif mencapai `PROACTIVE_PAIR_EVERY`, dua karakter bisa
+berbincang satu sama lain tanpa pemicu user. Event adegan acak (`SCENE_EVENTS_ENABLED`)
+dapat muncul saat inisiatif dan ditampilkan kepada semua karakter. Dibatasi kuota per jam,
+cooldown, dan jeda antar inisiatif; default aktif.
 
 ## Prompt Karakter (Overlay)
 

@@ -24,6 +24,7 @@ from core.config import (
     ensure_directories,
 )
 from core.group import RPGroupCoordinator
+from core.scene import SceneCoordinator
 from core.health import classify_bridge_health
 from core.logging_setup import setup_logging
 from core.session import CharacterSession
@@ -136,7 +137,10 @@ async def main() -> None:
         api_key=PERCHANCE_BEARER_TOKEN,
         timeout=HTTP_TIMEOUT_SECONDS,
     )
-    group = RPGroupCoordinator(enabled=GROUP_RP_ENABLED) if len(entries) > 1 else None
+    group = RPGroupCoordinator(
+        enabled=GROUP_RP_ENABLED,
+        scene=SceneCoordinator(HISTORY_DIR / "scenes.json"),
+    )
 
     try:
         await _preflight(bridge)
