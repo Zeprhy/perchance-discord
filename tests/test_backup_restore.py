@@ -4,7 +4,7 @@ import zipfile
 
 import pytest
 
-from tools.backup import create_backup, verify_backup
+from tools.backup import create_backup, main as backup_main, verify_backup
 from tools.restore import restore_backup
 
 
@@ -65,3 +65,14 @@ def test_dry_run_dan_retention(tmp_path):
         create_backup(out, base_dir=src)
     create_backup(out, base_dir=src, retention=2)
     assert len(list(out.glob("backup-*.zip"))) == 2
+
+
+def test_backup_kosong_ditolak(tmp_path):
+    src = tmp_path / "empty"
+    src.mkdir()
+    out = tmp_path / "backups"
+    with pytest.raises(ValueError):
+        create_backup(out, base_dir=src)
+    assert not list(tmp_path.rglob("backup-*.zip"))
+    assert backup_main(["--base-dir", str(src), "--output-dir", str(out)]) == 1
+    assert not list(tmp_path.rglob("backup-*.zip"))

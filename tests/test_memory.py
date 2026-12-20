@@ -29,6 +29,24 @@ def test_merge_topic_updates_idempoten():
     assert "Seika suka teh." in once
 
 
+def test_summarize_memory_text_mempertahankan_fakta_terbaru():
+    raw = "Fakta lama tentang kafe. " * 80 + "FAKTA_TERBARU_PENTING"
+    result = memory.summarize_memory_text(raw, max_chars=300)
+    assert len(result) <= 300
+    assert "FAKTA_TERBARU_PENTING" in result
+
+
+def test_merge_topic_updates_mempertahankan_update_terbaru():
+    base = memory.format_topics(
+        [memory.TopicMemory("Kafe", "Fakta lama tentang kafe. " * 80)]
+    )
+    merged = memory.merge_topic_updates(
+        base, [("Kafe", "FAKTA_TERBARU_PENTING")], max_chars=300
+    )
+    assert len(merged) <= 300
+    assert "FAKTA_TERBARU_PENTING" in merged
+
+
 def test_format_memory_context_kosong_dan_isi():
     assert memory.format_memory_context("") == ""
     ctx = memory.format_memory_context(

@@ -70,6 +70,49 @@ async def _sleep_or_cancel(delay: float, token: Optional[GenerationToken]) -> No
         pass
 
 
+async def _await_or_cancel(
+    awaitable: Awaitable[T], token: Optional[GenerationToken]
+) -> T:
+    """Await operasi sambil tetap responsif terhadap pembatalan token."""
+    if token is None:
+        return await awaitable
+    if token.cancelled:
+        close = getattr(awaitable, "close", None)
+        if callable(close):
+            close()
+        raise GenerationCancelled()
+    work = asyncio.ensure_future(awaitable)
+    waiter = asyncio.ensure_future(token.wait())
+    try:
+        done, _ = await asyncio.wait(
+            {work, waiter}, return_when=asyncio.FIRST_COMPLETED
+        )
+        if work in done:
+            return work.result()
+        work.cancel()
+        try:
+            await work
+        except (asyncio.CancelledError, Exception):
+            pass
+        raise GenerationCancelled()
+    finally:
+        if not waiter.done():
+            waiter.cancel()
+        if not work.done():
+            work.cancel()
+
+
+async def _iter_lines_or_cancel(
+    response: Any, token: Optional[GenerationToken]
+):
+    iterator = response.aiter_lines().__aiter__()
+    while True:
+        try:
+            yield await _await_or_cancel(iterator.__anext__(), token)
+        except StopAsyncIteration:
+            return
+
+
 def is_transient_bridge_error(exc: BaseException) -> bool:
     if isinstance(exc, httpx.HTTPStatusError):
         return exc.response.status_code in TRANSIENT_HTTP_STATUSES
@@ -404,8 +447,9 @@ class PerchanceBridgeClient:
         payload = self._generate_payload(char_name, extra_instruction)
 
         async def _post_once() -> str:
-            gen_res = await self.client.post(
-                f"/v1/chats/{chat_id}/generate", json=payload
+            gen_res = await _await_or_cancel(
+                self.client.post(f"/v1/chats/{chat_id}/generate", json=payload),
+                token,
             )
             gen_res.raise_for_status()
             return self._extract_reply(gen_res.json())
@@ -417,13 +461,17 @@ class PerchanceBridgeClient:
         async with self._queue_lock:
             if token is not None and token.cancelled:
                 raise GenerationCancelled()
-            baseline_id = await self._snapshot_last_message_id(chat_id)
+            baseline_id = await _await_or_cancel(
+                self._snapshot_last_message_id(chat_id), token
+            )
             attempt = 0
             while True:
                 if token is not None and token.cancelled:
                     raise GenerationCancelled()
                 try:
-                    return await _post_once()
+                    result = await _post_once()
+                except GenerationCancelled:
+                    raise
                 except Exception as exc:
                     if token is not None and token.cancelled:
                         raise GenerationCancelled()
@@ -460,6 +508,10 @@ class PerchanceBridgeClient:
                     await _sleep_or_cancel(delay, token)
                     if token is not None and token.cancelled:
                         raise GenerationCancelled()
+                else:
+                    if token is not None and token.cancelled:
+                        raise GenerationCancelled()
+                    return result
 
     async def _snapshot_last_message_id(self, chat_id: str) -> Optional[str]:
         """ID pesan terakhir sebelum generate, untuk mendeteksi balasan tersimpan."""
@@ -533,7 +585,9 @@ class PerchanceBridgeClient:
         attempt = 0
         if token is not None and token.cancelled:
             raise GenerationCancelled()
-        baseline_id = await self._snapshot_last_message_id(chat_id)
+        baseline_id = await _await_or_cancel(
+            self._snapshot_last_message_id(chat_id), token
+        )
         while True:
             if token is not None and token.cancelled:
                 raise GenerationCancelled()
@@ -545,7 +599,7 @@ class PerchanceBridgeClient:
                     "POST", f"/v1/chats/{chat_id}/generate/stream", json=payload
                 ) as res:
                     res.raise_for_status()
-                    async for raw_line in res.aiter_lines():
+                    async for raw_line in _iter_lines_or_cancel(res, token):
                         if token is not None and token.cancelled:
                             await res.aclose()
                             raise GenerationCancelled()

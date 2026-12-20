@@ -98,8 +98,10 @@ def _truncate(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     if limit <= 3:
-        return text[:limit]
-    return text[: limit - 3].rstrip() + "..."
+        return text[-limit:]
+    # Simpan bagian akhir (fakta terbaru) agar ringkasan tidak membuang update
+    # terakhir saat memori dipadatkan.
+    return "..." + text[-(limit - 3):].lstrip()
 
 
 def _fold_legacy_into_topics(

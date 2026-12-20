@@ -314,9 +314,9 @@ adegan lewat `!scene`, `!timeskip`, `!outfit`, dan `!mode` untuk menghilangkan p
 ## Tools Developer
 
 - **Secret scanner**: `python -m tools.scan_secrets .` memindai token Discord/Bearer di repo
-  dan melewati jalur runtime/sensitif (`.env`, `bridge/`, `history/`, `characters/`, `logs/`,
-  `backups/`, dll.); exit `1` bila ada temuan. Workflow CI ada di
-  `.github/workflows/secret-scan.yml`.
+  (termasuk `.env`, kecuali `.env.example`) dan melewati jalur runtime/sensitif (`bridge/`,
+  `history/`, `characters/`, `logs/`, `backups/`, dll.); exit `1` bila ada temuan. Workflow
+  CI ada di `.github/workflows/secret-scan.yml`.
 - **Character template generator**:
   `python -m tools.gen_character --name "Rena Oomiya" --archetype tsundere` membuat overlay
   `behaviour/CharacterPrompt/<nama>.txt` (arketipe `tsundere`/`yandere`/`kuudere`/`dandere`)
@@ -356,7 +356,8 @@ python -m tools.restore backups/backup-YYYYMMDD-HHMMSS-xxxxxx.zip . --force
 ```
 
 Arsip berisi `manifest.json` dengan SHA-256 setiap file; checksum rusak ditolak saat
-restore. Restore mengekstrak ke direktori sementara lalu mengganti item top-level
+restore. Backup dengan sumber kosong ditolak (exit `1`) agar tidak menghasilkan arsip yang
+tidak bisa direstore. Restore mengekstrak ke direktori sementara lalu mengganti item top-level
 dengan rollback otomatis bila gagal. Jadwalkan lewat Task Scheduler/cron, misalnya
 `python -m tools.backup --retention 7` harian. Folder `backups/` di-ignore git.
 
@@ -373,7 +374,8 @@ dengan rollback otomatis bila gagal. Jadwalkan lewat Task Scheduler/cron, misaln
 - Memori jangka panjang dinormalisasi menjadi blok `[TOPIC: nama] ... [/TOPIC]`
   (`core/memory.py`); memori lama tanpa topik otomatis masuk topik `Umum`. Konteks
   memori disuntik ke generate dengan anggaran 70% dari `MAX_MEMORY_CHARS`, dan
-  `!profile` menampilkan jumlah topik.
+  `!profile` menampilkan jumlah topik. Saat memori dipadatkan, bagian terbaru
+  (akhir topik) dipertahankan agar fakta terakhir tidak hilang.
 - Emotional state machine (`core/emotion.py`) memproses aksi, giliran, dan tidur sebagai
   `EmotionEvent` (`apply_event`): mood/trust/cemburu/energi diperbarui eksplisit, energi
   rendah memprioritaskan mood `Ngantuk`, cemburu/trust meluruh sesuai

@@ -40,13 +40,6 @@ SKIP_DIRS = {
 SKIP_BASENAMES = {".env.example"}
 
 
-def _is_skipped_env_file(path: Path) -> bool:
-    name = path.name
-    if name in SKIP_BASENAMES:
-        return False
-    return name == ".env" or name.startswith(".env.")
-
-
 def scan_text(text: str) -> list[tuple[int, str]]:
     """Kembalikan daftar (nomor_baris, nama_rule) untuk setiap temuan."""
     findings: list[tuple[int, str]] = []
@@ -84,7 +77,7 @@ def scan_paths(paths: Iterable[Path]) -> list[dict[str, Any]]:
         if resolved in seen:
             continue
         seen.add(resolved)
-        if file_path.name in SKIP_BASENAMES or _is_skipped_env_file(file_path):
+        if file_path.name in SKIP_BASENAMES:
             continue
         try:
             text = file_path.read_text(encoding="utf-8")

@@ -10,6 +10,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+import sys
 import tempfile
 import uuid
 import zipfile
@@ -147,6 +148,8 @@ def create_backup(
     out = Path(output_dir)
     selected_sources = tuple(DEFAULT_SOURCES if sources is None else sources)
     entries = list(_iter_source_files(base, selected_sources, include_env))
+    if not entries:
+        raise ValueError("Tidak ada file sumber untuk dibackup.")
     if dry_run:
         return None
 
@@ -210,13 +213,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Tampilkan rencana tanpa menulis arsip",
     )
     args = parser.parse_args(argv)
-    archive = create_backup(
-        Path(args.output_dir),
-        base_dir=Path(args.base_dir) if args.base_dir else None,
-        include_env=args.include_env,
-        retention=args.retention,
-        dry_run=args.dry_run,
-    )
+    try:
+        archive = create_backup(
+            Path(args.output_dir),
+            base_dir=Path(args.base_dir) if args.base_dir else None,
+            include_env=args.include_env,
+            retention=args.retention,
+            dry_run=args.dry_run,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     if archive is None:
         print("Dry-run: tidak ada arsip yang dibuat.")
     else:

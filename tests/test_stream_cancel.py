@@ -54,6 +54,79 @@ async def test_cancel_sebelum_token_pertama_dan_cancel_active():
     assert called == []
 
 
+class _StallStream(httpx.AsyncByteStream):
+    def __init__(self, started, release):
+        self.started = started
+        self.release = release
+
+    async def __aiter__(self):
+        self.started.set()
+        await self.release.wait()
+        yield b""
+
+    async def aclose(self):
+        return None
+
+
+class _StallTransport(httpx.AsyncBaseTransport):
+    def __init__(self, started, release, *, stream=False):
+        self.started = started
+        self.release = release
+        self.stream = stream
+
+    async def handle_async_request(self, request):
+        if request.method == "GET":
+            return httpx.Response(200, json=[], request=request)
+        if self.stream:
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=_StallStream(self.started, self.release),
+                request=request,
+            )
+        self.started.set()
+        await self.release.wait()
+        return httpx.Response(
+            200, json={"messages": [{"content": "Halo"}]}, request=request
+        )
+
+
+async def test_cancel_saat_post_nonstream_macet():
+    started = asyncio.Event()
+    release = asyncio.Event()
+    bridge = PerchanceBridgeClient(
+        "http://bridge.test",
+        transport=_StallTransport(started, release),
+    )
+    token = bridge.begin_generation("chat_1")
+    task = asyncio.create_task(
+        bridge.generate_balasan("chat_1", "Seika", token=token)
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    token.cancel()
+    with pytest.raises(GenerationCancelled):
+        await asyncio.wait_for(task, timeout=1.0)
+    bridge.end_generation("chat_1", token)
+
+
+async def test_cancel_saat_stream_macet():
+    started = asyncio.Event()
+    release = asyncio.Event()
+    bridge = PerchanceBridgeClient(
+        "http://bridge.test",
+        transport=_StallTransport(started, release, stream=True),
+    )
+    token = bridge.begin_generation("chat_1")
+    task = asyncio.create_task(
+        bridge.generate_balasan_stream("chat_1", "Seika", token=token)
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    token.cancel()
+    with pytest.raises(GenerationCancelled):
+        await asyncio.wait_for(task, timeout=1.0)
+    bridge.end_generation("chat_1", token)
+
+
 async def test_regenerate_command_cancel_sebelum_lock(monkeypatch):
     calls = []
     edited = []
