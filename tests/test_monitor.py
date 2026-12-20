@@ -124,3 +124,16 @@ def test_monitor_nudge_custom_talkativeness_simpan_dan_validasi(tmp_path, monkey
         assert gui.nudge_talkativeness_custom_var.get() == "70"
     finally:
         root.destroy()
+
+
+def test_make_scrollable_returns_canvas_scrollbar_inner():
+    from tools import monitor_theme
+
+    root = tk.Tk()
+    root.withdraw()
+    canvas, scrollbar, inner = monitor_theme.make_scrollable(root)
+    assert isinstance(canvas, tk.Canvas)
+    assert isinstance(scrollbar, tk.Scrollbar)
+    assert isinstance(inner, tk.Frame)
+    assert inner.winfo_parent() == str(canvas)
+    root.destroy()

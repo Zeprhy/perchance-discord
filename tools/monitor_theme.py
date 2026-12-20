@@ -132,3 +132,65 @@ def make_button(
     # Efek hover magenta halus.
     _bind_hover(button, bg, active)
     return button
+
+
+def make_scrollable(
+    parent: tk.Misc,
+) -> tuple[tk.Canvas, tk.Scrollbar, tk.Frame]:
+    """Buat area scrollable (canvas + scrollbar + mouse wheel) dengan inner frame.
+
+    Konten ditempatkan di inner_frame yang dikembalikan; scrollbar vertikal
+    muncul saat konten melebihi viewport. Mendukung mouse wheel Windows
+    (<MouseWheel>) dan Linux (<Button-4>/<Button-5>).
+
+    Mengembalikan (canvas, scrollbar, inner_frame).
+    """
+    canvas = tk.Canvas(
+        parent,
+        bg=PALETTE["bg"],
+        highlightthickness=0,
+        bd=0,
+    )
+    scrollbar = tk.Scrollbar(
+        parent,
+        orient=tk.VERTICAL,
+        command=canvas.yview,
+        bg=PALETTE["surface"],
+        troughcolor=PALETTE["bg"],
+        activebackground=PALETTE["border"],
+        width=14,
+    )
+    canvas.configure(yscrollcommand=scrollbar.set)
+
+    # Scrollbar kanan, canvas mengisi sisa ruang (hanya pack pada parent).
+    scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+    canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+    inner = tk.Frame(canvas, bg=PALETTE["bg"])
+    canvas.create_window((0, 0), window=inner, anchor="nw")
+
+    def _update_scroll_region(_event=None) -> None:
+        region = canvas.bbox("all")
+        if region:
+            canvas.configure(scrollregion=region)
+
+    def _on_mouse_wheel(event: Any) -> None:
+        if event.num == 4:
+            canvas.yview_scroll(-1, "units")
+        elif event.num == 5:
+            canvas.yview_scroll(1, "units")
+        else:
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+    # Scroll region diperbarui saat canvas atau isinya berubah ukuran.
+    canvas.bind("<Configure>", lambda _e: _update_scroll_region())
+    inner.bind("<Configure>", lambda _e: _update_scroll_region())
+    # Mouse wheel pada canvas dan inner agar scroll bekerja di mana kursor ada.
+    canvas.bind("<MouseWheel>", _on_mouse_wheel)
+    canvas.bind("<Button-4>", _on_mouse_wheel)
+    canvas.bind("<Button-5>", _on_mouse_wheel)
+    inner.bind("<MouseWheel>", _on_mouse_wheel)
+    inner.bind("<Button-4>", _on_mouse_wheel)
+    inner.bind("<Button-5>", _on_mouse_wheel)
+
+    return canvas, scrollbar, inner
