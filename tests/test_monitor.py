@@ -439,3 +439,29 @@ def test_save_nudge_settings_shows_error_when_store_fails(monkeypatch, tmp_path)
         assert "gagal" in status.lower(), f"expected failure status, got: {status}"
     finally:
         root.destroy()
+
+
+def test_nudge_settings_persist_across_gui_restart(monkeypatch, tmp_path):
+    from tools import monitor
+
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    # Catu GUI pertama: simpan settings ke file disk.
+    root1 = tk.Tk()
+    root1.withdraw()
+    gui1 = monitor.BotMonitorGUI(root1)
+    gui1.nudge_channel_var.set("11111")
+    gui1.nudge_talkativeness_var.set("very_talkative")
+    gui1.nudge_adv_vars["idle_seconds"].set("120")
+    gui1._save_nudge_settings()
+    assert "tersimpan" in gui1.nudge_status_var.get()
+    root1.destroy()
+
+    # Simulasi restart: buat GUI baru dengan path file yang sama, lalu load.
+    root2 = tk.Tk()
+    root2.withdraw()
+    gui2 = monitor.BotMonitorGUI(root2)
+    gui2.nudge_channel_var.set("11111")
+    gui2._load_nudge_settings()
+    assert gui2.nudge_talkativeness_var.get() == "very_talkative"
+    assert gui2.nudge_adv_vars["idle_seconds"].get() == "120.0"
+    root2.destroy()
