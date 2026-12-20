@@ -137,3 +137,28 @@ def test_make_scrollable_returns_canvas_scrollbar_inner():
     assert isinstance(inner, tk.Frame)
     assert inner.winfo_parent() == str(canvas)
     root.destroy()
+
+
+def test_segmented_control_highlights_selected_and_calls_callback():
+    from tools import monitor_theme
+
+    root = tk.Tk()
+    root.withdraw()
+    calls = []
+
+    def on_select(value):
+        calls.append(value)
+
+    frame = monitor_theme.make_segmented_control(
+        root,
+        [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}],
+        selected="a",
+        on_select=on_select,
+    )
+    cards = [w for w in frame.winfo_children() if isinstance(w, tk.Button)]
+    assert len(cards) == 2
+    cards[1].invoke()
+    assert calls == ["b"]
+    assert cards[0].cget("bg") != monitor_theme.PALETTE["accent"]
+    assert cards[1].cget("bg") == monitor_theme.PALETTE["accent"]
+    root.destroy()

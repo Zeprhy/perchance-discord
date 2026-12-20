@@ -194,3 +194,53 @@ def make_scrollable(
     inner.bind("<Button-5>", _on_mouse_wheel)
 
     return canvas, scrollbar, inner
+
+
+def make_segmented_control(
+    parent: tk.Misc,
+    options: list[dict[str, str]],
+    selected: str,
+    on_select: Callable[[str], None],
+) -> tk.Frame:
+    """Buat segmen kartu pilihan (segmented control) dengan aksen magenta.
+
+    Setiap opsi menjadi tombol kartu; opsi yang sedang dipilih diberi latar
+    accent dan teks putih, yang lainnya surface_alt. Klik suatu kartu
+    memanggil on_select(value) lalu menyegarkan sorotan semua kartu.
+
+    Mengembalikan frame yang berisi kartu-kartu opsi.
+    """
+    frame = tk.Frame(parent, bg=PALETTE["surface"])
+    cards: list[tk.Button] = []
+    values: dict[tk.Button, str] = {}
+
+    def apply(value: str) -> None:
+        on_select(value)
+        for card in cards:
+            if values[card] == value:
+                card.configure(bg=PALETTE["accent"], fg=PALETTE["white"])
+            else:
+                card.configure(bg=PALETTE["surface_alt"], fg=PALETTE["text"])
+
+    for opt in options:
+        value = opt["value"]
+        label = opt.get("label", value)
+        card = tk.Button(
+            frame,
+            text=label,
+            command=lambda v=value: apply(v),
+            bg=PALETTE["accent"] if value == selected else PALETTE["surface_alt"],
+            fg=PALETTE["white"] if value == selected else PALETTE["text"],
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+            font=(FONT_FAMILY, 9, "bold"),
+            padx=14,
+            pady=10,
+        )
+        values[card] = value
+        cards.append(card)
+        card.pack(side=tk.LEFT, padx=4, pady=4, fill=tk.X, expand=True)
+
+    return frame
