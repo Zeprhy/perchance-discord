@@ -30,6 +30,8 @@ def build_help_embed() -> discord.Embed:
             "**`!ooc <tanya>`** — Ngobrol di luar karakter (Out Of Character)\n"
             "**`!scene <latar>`** — Ubah lokasi & suasana cerita\n"
             "**`!timeskip <waktu>`** — Lompat waktu cerita (misal: besok pagi)\n"
+            "**`!schedule [list|add|apply|remove]`** (alias **`!calendar`**) — "
+            "Kelola jadwal/event cerita dan terapkan ke world_state\n"
             "**`!regenerate`** — Buat ulang balasan karakter terakhir\n"
             "**`!continue [arahan]`** — Lanjutkan balasan terakhir yang terpotong\n"
             "**`!edit <teks>`** — Ganti teks balasan karakter terakhir\n"
@@ -44,7 +46,11 @@ def build_help_embed() -> discord.Embed:
         name="🎭 Character",
         value=(
             "**`!persona [nama | deskripsi]`** — Lihat atau ubah persona user\n"
+            "**`!lang [id/en/jp]`** — Lihat atau ubah bahasa balasan karakter "
+            "(default Indonesia)\n"
             "**`!profile [@karakter]`** — Kartu profil: status, HUD, affinity, dunia & memori\n"
+            "**`!relationship [±N|nilai]`** (alias **`!affinity`**) — Lihat/ubah affinity, "
+            "matriks antar karakter, dan buka scene khusus saat `Dekat`\n"
             "**`!outfit [pakaian]`** — Lihat atau ganti outfit karakter\n"
             "**`!mode [mode]`** — Lihat atau ganti mode peran karakter\n\u200b"
         ),

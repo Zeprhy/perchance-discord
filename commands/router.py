@@ -4,6 +4,11 @@ import discord
 
 from commands.actions import handle_action_command
 from commands.images import handle_generate_image, handle_imagine
+from commands.qol import (
+    handle_lang_command,
+    handle_relationship_command,
+    handle_schedule_command,
+)
 from commands.replies import handle_continue, handle_edit, handle_regenerate
 from commands.roleplay import handle_customization_command, handle_roleplay_command
 from commands.special import (
@@ -29,7 +34,7 @@ COMMAND_ALIASES = {
 }
 
 # Command global yang boleh dieksekusi semua bot (reset massal) atau hanya responder.
-GLOBAL_COMMANDS = {"!help", "!persona", "!clear", "!sweep", "!vn"}
+GLOBAL_COMMANDS = {"!help", "!persona", "!clear", "!sweep", "!vn", "!lang"}
 ALL_COMMANDS = GLOBAL_COMMANDS | {
     "!reset",
     "!profile",
@@ -48,6 +53,10 @@ ALL_COMMANDS = GLOBAL_COMMANDS | {
     "!regenerate",
     "!continue",
     "!edit",
+    "!relationship",
+    "!affinity",
+    "!schedule",
+    "!calendar",
 }
 
 
@@ -89,6 +98,11 @@ async def handle_feature_command(
             await handle_vn_command(bot, message, arg, user_name, user_persona)
         return True
 
+    if cmd == "!lang":
+        if is_responder:
+            await handle_lang_command(bot, message, arg, user_name, user_persona)
+        return True
+
     # !clear dan !sweep berlaku untuk semua karakter di channel.
     if cmd == "!clear":
         await handle_clear(bot, message, respond=is_responder)
@@ -106,6 +120,10 @@ async def handle_feature_command(
         await handle_reset(bot, message, user_name)
     elif cmd == "!profile":
         await handle_profile(bot, message, user_name, arg)
+    elif cmd in {"!relationship", "!affinity"}:
+        await handle_relationship_command(bot, message, arg, user_name, user_persona)
+    elif cmd in {"!schedule", "!calendar"}:
+        await handle_schedule_command(bot, message, arg, user_name, user_persona)
     elif cmd in {"!mind", "!peek"}:
         await handle_mind_command(bot, message, cmd, arg, user_name, user_persona)
     elif cmd == "!text":

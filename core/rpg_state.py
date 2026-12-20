@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.config import ENERGY_LOW_THRESHOLD, SLEEP_ENERGY_RESTORE
-
 # --- Affinity ---
 AFFINITY_MIN = -100
 AFFINITY_MAX = 100
@@ -267,27 +265,9 @@ def format_hud(state: Any) -> str:
 
 
 def apply_action_effects(state: Any, canonical_cmd: str) -> dict[str, Any]:
-    data = normalize_gameplay_state(state)
-    affinity = clamp_affinity(
-        data["affinity"] + ACTION_AFFINITY_DELTAS.get(canonical_cmd, 0)
-    )
-    energy = clamp_energy(
-        data["energy"] + ACTION_ENERGY_DELTAS.get(canonical_cmd, 0)
-    )
-    trust = clamp_trust(data["trust"] + ACTION_TRUST_DELTAS.get(canonical_cmd, 0))
-    jealousy = clamp_jealousy(
-        data["jealousy"] + ACTION_JEALOUSY_DELTAS.get(canonical_cmd, 0)
-    )
-    mood = ACTION_MOODS.get(canonical_cmd) or data["mood"]
-    if energy <= ENERGY_LOW_THRESHOLD:
-        mood = "Ngantuk"
-    return {
-        "affinity": affinity,
-        "mood": mood,
-        "energy": energy,
-        "trust": trust,
-        "jealousy": jealousy,
-    }
+    from core.emotion import EmotionEvent, apply_event
+
+    return apply_event(state, EmotionEvent("action", value=canonical_cmd))
 
 
 def apply_turn_effects(
@@ -296,40 +276,19 @@ def apply_turn_effects(
     other_names: list[str] | None = None,
     decay: int = 0,
 ) -> dict[str, Any]:
-    data = normalize_gameplay_state(state)
-    energy = clamp_energy(data["energy"] - max(0, int(decay)))
-    trust = data["trust"]
-    jealousy = data["jealousy"]
-    mood = data["mood"]
-    names = [name.strip() for name in (other_names or []) if name and name.strip()]
-    if names:
-        jealousy = clamp_jealousy(jealousy + MENTION_JEALOUSY_DELTA)
-        trust = clamp_trust(trust - MENTION_TRUST_DELTA)
-        mood = "Kesal"
-    if energy <= ENERGY_LOW_THRESHOLD:
-        mood = "Ngantuk"
-    return {
-        "mood": mood,
-        "energy": energy,
-        "trust": trust,
-        "jealousy": jealousy,
-    }
+    from core.emotion import EmotionEvent, apply_event
+
+    return apply_event(
+        state,
+        EmotionEvent("turn", other_names=tuple(other_names or ()), decay=decay),
+    )
 
 
 def apply_sleep_effects(state: Any, *, restore: Any = None) -> dict[str, Any]:
     """Efek istirahat karakter: energi pulih, mood tenang, lanjut pagi baru."""
-    data = normalize_gameplay_state(state)
-    restore_value = SLEEP_ENERGY_RESTORE if restore is None else restore
-    energy = clamp_energy(restore_value)
-    world = dict(data["world_state"])
-    world["time_of_day"] = "pagi"
-    world["atmosphere"] = "pagi hari yang tenang"
-    mood = "Ngantuk" if energy <= ENERGY_LOW_THRESHOLD else "Netral"
-    return {
-        "energy": energy,
-        "mood": mood,
-        "world_state": normalize_world_state(world),
-    }
+    from core.emotion import EmotionEvent, apply_event
+
+    return apply_event(state, EmotionEvent("sleep", restore=restore))
 
 
 def build_roleplay_context(

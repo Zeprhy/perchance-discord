@@ -173,6 +173,8 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `PERCHANCE_CDP_URL` | `http://127.0.0.1:9222` | CDP browser untuk preflight startup |
 | `PERCHANCE_HTTP_TIMEOUT` | `300` | Timeout request bot ke bridge (detik) |
 | `BRIDGE_STARTUP_WAIT` | `90` | Batas tunggu health bridge saat startup (detik) |
+| `BRIDGE_MAX_CONNECTIONS` | `20` | Batas maksimal koneksi HTTP pool ke bridge (`httpx.Limits`) |
+| `BRIDGE_MAX_KEEPALIVE` | `10` | Batas koneksi keep-alive yang dipertahankan ke bridge |
 | `STREAM_REPLIES` | `true` | Stream balasan via `/generate/stream` dengan preview live |
 | `GROUP_RP_ENABLED` | `true` | Group RP: konteks lintas karakter & reaksi berantai |
 | `GROUP_CHAIN_MAX_DEPTH` | `2` | Batas kedalaman reaksi berantai antar-karakter |
@@ -188,6 +190,9 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 | `ENERGY_DECAY_PER_TURN` | `2` | Pengurangan energi karakter tiap giliran RP |
 | `ENERGY_LOW_THRESHOLD` | `20` | Ambang energi rendah yang memicu mood `Ngantuk` |
 | `SLEEP_ENERGY_RESTORE` | `100` | Energi karakter setelah `!sleep` |
+| `EMOTION_JEALOUSY_DECAY_PER_TURN` | `2` | Pengurangan cemburu tiap giliran tanpa mention karakter lain |
+| `EMOTION_TRUST_DECAY_PER_TURN` | `0` | Pengurangan trust tiap giliran tanpa mention karakter lain |
+| `EMOTION_PROACTIVE_THRESHOLD` | `70` | Ambang energi minimum agar karakter siap memulai inisiatif proaktif |
 | `VN_ENABLED` | `false` | Default awal tombol pilihan Visual Novel (bisa diubah lewat `!vn on/off`) |
 | `RP_DIALOGUE_LENGTH` | `medium` | Default awal panjang dialog RP (`short`/`medium`/`long`); bisa diubah dari GUI Bot Monitor |
 | `LOG_FORMAT` | `text` | Format log bot: `text` (ramah GUI monitor) atau `json` (structured logging) |
@@ -199,8 +204,17 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
 - `!help` — daftar perintah.
 - `!persona [nama | deskripsi]` — lihat/ubah persona user. Perubahan membuat sesi remote
   karakter dibuat ulang dan sesi remote lama dibersihkan.
+- `!lang [id/en/jp]` — lihat/ubah bahasa balasan karakter secara runtime (alias:
+  `indonesia`, `english`, `japanese`; default `id`). Disimpan di
+  `history/runtime_settings.json` dan disuntikkan ke prompt global serta instruksi generate.
 - `!profile [@karakter]` — profil karakter, HUD status, trigger, dan memori aktif.
+- `!relationship [±N|nilai]` (alias `!affinity`) — lihat affinity, sikap, dan matriks
+  hubungan antar karakter; `+10`/`-5` mengubah relatif, angka mengubah absolut. Saat
+  label naik ke `Dekat`, scene khusus terbuka.
 - `!ooc <tanya>` / `!scene <latar>` / `!timeskip <waktu>` — kontrol roleplay.
+- `!schedule [list|add|apply|remove]` (alias `!calendar`) — kelola jadwal/event cerita:
+  `!schedule add <judul> | <waktu> | <lokasi> | <suasana>`, `list`, `apply <nomor>`
+  (menulis field non-kosong ke `world_state`), `remove <nomor>`.
 - `!outfit [pakaian]` / `!mode [mode]` — lihat atau ganti outfit/mode karakter.
 - `!mind <@karakter>` (alias `!peek`) — baca pikiran karakter lewat chat sementara,
   hasil ditampilkan sebagai spoiler tanpa mengotori riwayat RP utama.
@@ -252,8 +266,11 @@ di-ignore git.
   `{{char}}` dan `{{user}}` diproses seperti prompt lain.
 - Bila baris non-kosong pertama berisi `[OVERRIDE]`, isi file menggantikan global prompt
   untuk karakter tersebut.
-- Prioritas perakitan: instruksi mode/runtime (panjang dialog, VN, `!tod`, dll.) tetap di
-  atas, lalu overlay karakter, lalu konteks roleplay/global.
+- Prioritas perakitan: instruksi mode/runtime (bahasa, panjang dialog, VN, `!tod`, dll.) tetap
+  di atas, lalu overlay karakter, lalu konteks roleplay/global.
+- Aturan bahasa di prompt global memakai placeholder `{{language_rules}}`; prompt lokal lama
+  yang masih berisi blok `[Language Rules - CRITICAL]` hardcoded otomatis ditimpa aturan
+  bahasa runtime (`!lang`) saat dimuat.
 - File di-cache berdasarkan mtime; edit langsung berlaku tanpa restart. File kosong
   diabaikan.
 
@@ -294,6 +311,22 @@ adegan lewat `!scene`, `!timeskip`, `!outfit`, dan `!mode` untuk menghilangkan p
   `ACC_METRICS_TOKEN` di `bridge/.env`; kirim lewat header `X-Metrics-Token: <token>`
   (atau Bearer token terpisah dari `ACC_API_KEY`). Log bridge diatur `ACC_LOG_FORMAT=json|text`.
 
+## Tools Developer
+
+- **Secret scanner**: `python -m tools.scan_secrets .` memindai token Discord/Bearer di repo
+  (termasuk `.env`, kecuali `.env.example`) dan melewati jalur runtime/sensitif (`bridge/`,
+  `history/`, `characters/`, `logs/`, `backups/`, dll.); exit `1` bila ada temuan. Workflow
+  CI ada di `.github/workflows/secret-scan.yml`.
+- **Character template generator**:
+  `python -m tools.gen_character --name "Rena Oomiya" --archetype tsundere` membuat overlay
+  `behaviour/CharacterPrompt/<nama>.txt` (arketipe `tsundere`/`yandere`/`kuudere`/`dandere`)
+  dan menambahkan baris trigger secara idempoten; `--force` menimpa overlay. File `.png` dan
+  `.token` karakter tetap disiapkan manual di `characters/`.
+- **Prompt Playground**:
+  `python -m tools.prompt_playground --char Seika --dry-run` merender prompt lengkap tanpa
+  menghubungi bridge; `--send` (dengan konfirmasi, atau `--yes`) mengirim ke bridge.
+  Opsi lain: `--context <file>`, `--user-name`, `--user-persona`, `--message`.
+
 ## Pengujian
 
 ```powershell
@@ -302,6 +335,31 @@ python -m pytest -q
 ```
 
 Atau jalankan `pytest` langsung dari root proyek.
+
+Golden-master prompt offline ada di `tests/golden/` (`case.json` + `expected.txt`,
+dibandingkan via `tools/golden.py`). Mode live hanya aktif bila `RUN_LIVE_GOLDEN=1`.
+
+## Backup & Restore
+
+```powershell
+# Backup history/, characters/, behaviour/, bridge/data/ (SQLite via sqlite3 backup API)
+python -m tools.backup --output-dir backups --retention 7
+
+# Sertakan .env (berisi rahasia - simpan arsip dengan aman)
+python -m tools.backup --include-env
+
+# Dry-run tanpa menulis arsip
+python -m tools.backup --dry-run
+
+# Restore ke direktori target (verifikasi checksum dulu; --force untuk menimpa)
+python -m tools.restore backups/backup-YYYYMMDD-HHMMSS-xxxxxx.zip . --force
+```
+
+Arsip berisi `manifest.json` dengan SHA-256 setiap file; checksum rusak ditolak saat
+restore. Backup dengan sumber kosong ditolak (exit `1`) agar tidak menghasilkan arsip yang
+tidak bisa direstore. Restore mengekstrak ke direktori sementara lalu mengganti item top-level
+dengan rollback otomatis bila gagal. Jadwalkan lewat Task Scheduler/cron, misalnya
+`python -m tools.backup --retention 7` harian. Folder `backups/` di-ignore git.
 
 ## Catatan Operasional
 
@@ -313,6 +371,16 @@ Atau jalankan `pytest` langsung dari root proyek.
 - Endpoint memori bridge yang dipakai adalah `PATCH /v1/chats/{id}` (field `memory`),
   karena `PUT /v1/chats/{id}/memory` bridge membaca query parameter sehingga JSON body
   menghasilkan 422.
+- Memori jangka panjang dinormalisasi menjadi blok `[TOPIC: nama] ... [/TOPIC]`
+  (`core/memory.py`); memori lama tanpa topik otomatis masuk topik `Umum`. Konteks
+  memori disuntik ke generate dengan anggaran 70% dari `MAX_MEMORY_CHARS`, dan
+  `!profile` menampilkan jumlah topik. Saat memori dipadatkan, bagian terbaru
+  (akhir topik) dipertahankan agar fakta terakhir tidak hilang.
+- Emotional state machine (`core/emotion.py`) memproses aksi, giliran, dan tidur sebagai
+  `EmotionEvent` (`apply_event`): mood/trust/cemburu/energi diperbarui eksplisit, energi
+  rendah memprioritaskan mood `Ngantuk`, cemburu/trust meluruh sesuai
+  `EMOTION_JEALOUSY_DECAY_PER_TURN`/`EMOTION_TRUST_DECAY_PER_TURN`, dan inisiatif proaktif
+  hanya siap bila energi memenuhi `EMOTION_PROACTIVE_THRESHOLD`.
 - Gambar memakai `POST /v1/chats/{id}/images` dengan `as_message=false` agar tidak
   mengotori riwayat percakapan RP.
 - Persona, trigger, dan `ui/style.txt` di-cache berdasarkan mtime file sehingga tidak
@@ -328,7 +396,9 @@ Atau jalankan `pytest` langsung dari root proyek.
   generate; timeout tidak di-retry agar tidak menggandakan aksi.
 - Regenerate/edit/continue memakai kloning chat via API bridge (buat chat baru, salin
   memori + settings + pesan, generate, baru hapus chat lama) karena bridge tidak punya
-  endpoint hapus/edit pesan. Bila langkah gagal, chat lama tetap utuh.
+  endpoint hapus/edit pesan. Bila langkah gagal, chat lama tetap utuh. `!regenerate`
+  dan tombol Regenerate membatalkan generasi streaming aktif (`GenerationToken`/
+  `cancel_active`) sebelum mengambil giliran; preview parsial dibersihkan diam-diam.
 - Orphan cleanup dijalankan bot utama saat startup: chat berjudul `Discord-*` /
   `ScenePainterTemp` dan karakter remote yang tidak direferensikan state lokal dihapus.
   Chat/karakter asing (di luar pola tersebut) dibiarkan, dan item berumur < grace

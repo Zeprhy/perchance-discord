@@ -62,6 +62,8 @@ PERCHANCE_BEARER_TOKEN = env_str("PERCHANCE_BEARER_TOKEN", "")
 PERCHANCE_CDP_URL = env_str("PERCHANCE_CDP_URL", "http://127.0.0.1:9222").rstrip("/")
 HTTP_TIMEOUT_SECONDS = env_float("PERCHANCE_HTTP_TIMEOUT", 300.0)
 BRIDGE_STARTUP_WAIT_SECONDS = env_int("BRIDGE_STARTUP_WAIT", 90)
+BRIDGE_MAX_CONNECTIONS = env_int("BRIDGE_MAX_CONNECTIONS", 20)
+BRIDGE_MAX_KEEPALIVE = env_int("BRIDGE_MAX_KEEPALIVE", 10)
 
 # Streaming balasan via /generate/stream (preview live di Discord lalu diformat).
 STREAM_REPLIES = env_bool("STREAM_REPLIES", True)
@@ -92,6 +94,11 @@ ORPHAN_CLEANUP_GRACE_SECONDS = env_int("ORPHAN_CLEANUP_GRACE_SECONDS", 60)
 ENERGY_DECAY_PER_TURN = env_int("ENERGY_DECAY_PER_TURN", 2)
 ENERGY_LOW_THRESHOLD = env_int("ENERGY_LOW_THRESHOLD", 20)
 SLEEP_ENERGY_RESTORE = env_int("SLEEP_ENERGY_RESTORE", 100)
+
+# Emotional state machine: decay cemburu/trust per giliran tanpa mention & ambang inisiatif.
+EMOTION_JEALOUSY_DECAY_PER_TURN = env_int("EMOTION_JEALOUSY_DECAY_PER_TURN", 2)
+EMOTION_TRUST_DECAY_PER_TURN = env_int("EMOTION_TRUST_DECAY_PER_TURN", 0)
+EMOTION_PROACTIVE_THRESHOLD = env_int("EMOTION_PROACTIVE_THRESHOLD", 70)
 
 # Default awal mode tombol pilihan Visual Novel (default off; bisa diubah via !vn).
 VN_ENABLED_DEFAULT = env_bool("VN_ENABLED", False)

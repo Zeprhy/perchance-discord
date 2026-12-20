@@ -9,6 +9,7 @@ __pycache__/
 
 # Log & artefak runtime
 logs/
+backups/
 monitor_error.log
 *.tmp
 

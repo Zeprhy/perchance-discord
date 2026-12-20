@@ -21,6 +21,8 @@ from core.config import (
     SLEEP_ENERGY_RESTORE,
 )
 from core.continuity import check_scene_continuity
+from core.emotion import EmotionEvent, apply_event
+from core.memory import format_memory_context, summarize_memory_text
 from core.prompts import (
     load_character_prompt,
     load_global_system_prompt,
@@ -28,9 +30,6 @@ from core.prompts import (
     merge_rules,
 )
 from core.rpg_state import (
-    apply_action_effects,
-    apply_sleep_effects,
-    apply_turn_effects,
     build_roleplay_context,
     clamp_affinity,
     clamp_energy,
@@ -127,17 +126,22 @@ class CharacterSession:
 
     def apply_action(self, canonical_cmd: str) -> None:
         """Terapkan efek Gift/Punishment ke affinity, mood, energy, trust, jealousy."""
-        self._terapkan_efek(apply_action_effects(self.state, canonical_cmd))
+        self._terapkan_efek(
+            apply_event(self.state, EmotionEvent("action", value=canonical_cmd))
+        )
 
     def apply_turn(
         self, other_names: list[str] | None = None, *, decay: int | None = None
     ) -> None:
         """Terapkan efek giliran RP: energy berkurang, mention karakter lain memicu cemburu."""
         self._terapkan_efek(
-            apply_turn_effects(
+            apply_event(
                 self.state,
-                other_names=other_names,
-                decay=ENERGY_DECAY_PER_TURN if decay is None else decay,
+                EmotionEvent(
+                    "turn",
+                    other_names=tuple(other_names or ()),
+                    decay=ENERGY_DECAY_PER_TURN if decay is None else decay,
+                ),
             )
         )
 
@@ -211,11 +215,14 @@ class CharacterSession:
         return self.continuity_report(group=group).warning_text()
 
     def _gabung_extra(self, user_name: str, extra_instruction: str = "") -> str:
+        from core.runtime_settings import get_language, language_instruction
+
         context = self.roleplay_context(user_name)
         extra = (extra_instruction or "").strip()
         overlay = self.character_prompt(user_name)
         warning = self.continuity_warning()
-        parts = [part for part in (extra, overlay, warning, context) if part]
+        language = language_instruction() if get_language() != "id" else ""
+        parts = [part for part in (language, extra, overlay, warning, context) if part]
         return "\n\n".join(parts)
 
     def build_extra_instruction(self, user_name: str, extra_instruction: str = "") -> str:
@@ -274,20 +281,35 @@ class CharacterSession:
             await self._hapus_chat_aman(temp_chat)
 
     async def summarize_memory(self) -> str:
-        """Ringkas memori chat utama saat ini (best-effort)."""
+        """Ringkas memori chat utama saat ini (best-effort, berbasis topik)."""
         chat = self.state.get("chat_id")
         if not chat:
             return ""
         try:
-            return await self.bridge.ambil_dan_ringkas_memori(chat)
+            raw = await self.bridge.ambil_dan_ringkas_memori(chat)
         except Exception as exc:
             logger.warning("[MEM %s] Gagal ringkas memori: %s", self.char_id, exc)
             return ""
+        normalized = summarize_memory_text(raw or "")
+        if normalized and normalized != (raw or "").strip():
+            saver = getattr(self.bridge, "simpan_memori", None)
+            if callable(saver):
+                try:
+                    await saver(chat, normalized)
+                except Exception as exc:
+                    logger.warning(
+                        "[MEM %s] Gagal simpan memori ternormalisasi: %s",
+                        self.char_id,
+                        exc,
+                    )
+        return normalized or (raw or "").strip()
 
     async def apply_sleep(self, restore: int | None = None) -> None:
         """Pulihkan energi & majukan world_state ke pagi baru setelah tidur."""
         value = SLEEP_ENERGY_RESTORE if restore is None else restore
-        self._terapkan_efek(apply_sleep_effects(self.state, restore=value))
+        self._terapkan_efek(
+            apply_event(self.state, EmotionEvent("sleep", restore=value))
+        )
 
     def _reset_remote_ids(self) -> None:
         self.state.pop("remote_char_id", None)
@@ -534,6 +556,15 @@ class CharacterSession:
         if not chat:
             return ""
         return await self.bridge.ambil_memori(chat)
+
+    async def memory_context(self) -> str:
+        """Memori jangka panjang terformat untuk disuntik ke extra_instruction."""
+        try:
+            raw = await self.memory()
+        except Exception as exc:
+            logger.warning("[MEM %s] Gagal ambil memori: %s", self.char_id, exc)
+            return ""
+        return format_memory_context(raw or "")
 
     async def last_messages(self, limit: int = 6) -> list[dict[str, Any]]:
         chat = self.state.get("chat_id")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,10 +37,7 @@ Portray {{char}} authentically, realistically, and consistently to keep the role
 - Maintain strict continuity with chat history, established lore, and {{char}}'s personality.
 - Answer OOC (Out Of Character) questions directly in plain OOC without roleplay formatting.
 
-[Language Rules - CRITICAL]
-- ALWAYS respond in natural, conversational Indonesian (Bahasa Indonesia).
-- Do NOT use English or other languages unless it is a common loanword/term in casual Indonesian.
-- Match {{char}}'s speech style naturally into Indonesian (casual, formal, tsundere, etc.).
+{{language_rules}}
 
 [Output & Structure Rules - CRITICAL]
 - Default balasan RP normal bersifat sinematik dan cukup berkembang: 3–6 bagian
@@ -87,10 +85,24 @@ def replace_placeholders(teks: str, char_name: str = "", user_name: str = "") ->
     return teks
 
 
+_LEGACY_LANGUAGE_RULES_RE = re.compile(
+    r"\[Language Rules - CRITICAL\][\s\S]*?(?=\n\s*\n\s*\[|\Z)"
+)
+
+
 def load_global_system_prompt(char_name: str = "", user_name: str = "") -> str:
+    from core.runtime_settings import language_instruction
+
     content = _cache.read_text(GLOBAL_PROMPT_PATH).strip()
     if not content:
         content = DEFAULT_GLOBAL_SYSTEM_PROMPT
+    rules = language_instruction()
+    if "{{language_rules}}" in content:
+        content = content.replace("{{language_rules}}", rules)
+    elif _LEGACY_LANGUAGE_RULES_RE.search(content):
+        # Prompt lokal lama masih menulis aturan bahasa hardcoded; ganti blok
+        # tersebut agar toggle !lang tetap berlaku.
+        content = _LEGACY_LANGUAGE_RULES_RE.sub(lambda _: rules, content, count=1)
     return replace_placeholders(content, char_name=char_name, user_name=user_name)
 
 

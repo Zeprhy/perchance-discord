@@ -12,7 +12,11 @@ import discord
 import httpx
 
 from commands.router import handle_feature_command
-from core.bridge_client import BridgeGenerationError, PerchanceBridgeClient
+from core.bridge_client import (
+    BridgeGenerationError,
+    GenerationCancelled,
+    PerchanceBridgeClient,
+)
 from core.cache import file_signature
 from core.cleanup import cleanup_orphan_remotes
 from core.correlation import new_correlation_id, set_correlation_id
@@ -30,7 +34,12 @@ from core.prompts import (
     load_user_persona,
 )
 from core.routing import choose_responder, parse_command
-from core.runtime_settings import dialogue_length_instruction, is_vn_enabled
+from core.runtime_settings import (
+    dialogue_length_instruction,
+    get_language,
+    is_vn_enabled,
+    language_instruction,
+)
 from core.session import CharacterSession
 from core.triggers import TriggerRegistry
 from core.vn_choices import VN_INSTRUCTION, parse_vn_choices
@@ -182,8 +191,12 @@ class CharacterBot(discord.Client):
         extra_instruction: str = "",
         on_token: Optional[Any] = None,
         on_retry: Optional[Any] = None,
+        token: Optional[Any] = None,
     ) -> str:
+        token_kwargs = {"token": token} if token is not None else {}
         for attempt in range(3):
+            if token is not None and getattr(token, "cancelled", False):
+                raise GenerationCancelled()
             try:
                 if on_token is not None:
                     if getattr(self.bridge, "handles_transient_retry", False):
@@ -193,20 +206,27 @@ class CharacterBot(discord.Client):
                             extra_instruction=extra_instruction,
                             on_token=on_token,
                             on_retry=on_retry,
+                            **token_kwargs,
                         )
                     return await self.bridge.generate_balasan_stream(
                         chat_id,
                         self.card["name"],
                         extra_instruction=extra_instruction,
                         on_token=on_token,
+                        **token_kwargs,
                     )
                 if extra_instruction:
                     return await self.bridge.generate_balasan(
                         chat_id,
                         self.card["name"],
                         extra_instruction=extra_instruction,
+                        **token_kwargs,
                     )
-                return await self.bridge.generate_balasan(chat_id, self.card["name"])
+                return await self.bridge.generate_balasan(
+                    chat_id, self.card["name"], **token_kwargs
+                )
+            except GenerationCancelled:
+                raise
             except (httpx.HTTPStatusError, BridgeGenerationError) as exc:
                 if isinstance(exc, httpx.HTTPStatusError):
                     code = exc.response.status_code
@@ -242,6 +262,7 @@ class CharacterBot(discord.Client):
         extra_instruction: str = "",
         on_token: Optional[Any] = None,
         on_retry: Optional[Any] = None,
+        token: Optional[Any] = None,
     ) -> str:
         recovered = False
         async with self._shared_turn():
@@ -253,6 +274,7 @@ class CharacterBot(discord.Client):
                         extra_instruction=extra_instruction,
                         on_token=on_token,
                         on_retry=on_retry,
+                        token=token,
                     )
                 except httpx.HTTPStatusError as exc:
                     if exc.response.status_code == 404 and not recovered:
@@ -305,6 +327,13 @@ class CharacterBot(discord.Client):
                 continuity_warning = warn_fn(self.group) if callable(warn_fn) else ""
                 overlay_fn = getattr(self.session, "character_prompt", None)
                 overlay = overlay_fn(user_name) if callable(overlay_fn) else ""
+                memory_context = ""
+                memory_fn = getattr(self.session, "memory_context", None)
+                if callable(memory_fn):
+                    try:
+                        memory_context = await memory_fn() or ""
+                    except Exception:
+                        memory_context = ""
                 vn_enabled = is_vn_enabled()
                 extra_parts = [
                     part.strip()
@@ -312,6 +341,8 @@ class CharacterBot(discord.Client):
                         roleplay_context,
                         continuity_warning,
                         overlay,
+                        memory_context,
+                        language_instruction() if get_language() != "id" else "",
                         dialogue_length_instruction(),
                         VN_INSTRUCTION if vn_enabled else "",
                         prompt,
@@ -435,6 +466,13 @@ class CharacterBot(discord.Client):
                     overlay_fn = getattr(self.session, "character_prompt", None)
                     if callable(overlay_fn):
                         character_overlay = overlay_fn(user_name) or ""
+                    memory_context = ""
+                    memory_fn = getattr(self.session, "memory_context", None)
+                    if callable(memory_fn):
+                        try:
+                            memory_context = await memory_fn() or ""
+                        except Exception:
+                            memory_context = ""
                     vn_enabled = format_rp and is_vn_enabled()
                     dialogue_instruction = (
                         dialogue_length_instruction() if format_rp else ""
@@ -446,6 +484,8 @@ class CharacterBot(discord.Client):
                             roleplay_context,
                             continuity_warning,
                             character_overlay,
+                            memory_context,
+                            language_instruction() if get_language() != "id" else "",
                             dialogue_instruction,
                             VN_INSTRUCTION if vn_enabled else "",
                         )
@@ -456,15 +496,28 @@ class CharacterBot(discord.Client):
                         STREAM_REPLIES
                         and hasattr(self.bridge, "generate_balasan_stream")
                     )
-                    balasan = await self._kirim_dan_generate(
-                        chat_id,
-                        user_name,
-                        user_persona,
-                        prompt_text,
-                        extra_instruction=extra_instruction,
-                        on_token=on_token if use_stream else None,
-                        on_retry=cleanup_preview if use_stream else None,
-                    )
+                    token = None
+                    begin_generation = getattr(self.bridge, "begin_generation", None)
+                    if callable(begin_generation):
+                        token = begin_generation(chat_id)
+                    try:
+                        balasan = await self._kirim_dan_generate(
+                            chat_id,
+                            user_name,
+                            user_persona,
+                            prompt_text,
+                            extra_instruction=extra_instruction,
+                            on_token=on_token if use_stream else None,
+                            on_retry=cleanup_preview if use_stream else None,
+                            token=token,
+                        )
+                    finally:
+                        if token is not None:
+                            end_generation = getattr(
+                                self.bridge, "end_generation", None
+                            )
+                            if callable(end_generation):
+                                end_generation(chat_id, token)
                     await cleanup_preview()
                     if not balasan:
                         balasan = "*(Tidak ada balasan teks yang diterima dari server bridge.)*"
@@ -528,6 +581,13 @@ class CharacterBot(discord.Client):
                                 visited=group_visited,
                             )
                     return reply_text
+                except GenerationCancelled:
+                    await cleanup_preview()
+                    logger.info(
+                        "[CANCEL %s] Generasi dibatalkan di sisi klien.",
+                        self.card["name"],
+                    )
+                    return None
                 except (httpx.HTTPStatusError, BridgeGenerationError) as exc:
                     await cleanup_preview()
                     if isinstance(exc, httpx.HTTPStatusError):
