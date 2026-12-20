@@ -105,6 +105,10 @@ class RPGroupCoordinator:
             for char_id, bot in sorted(self._bots.items())
         }
 
+    def get_bot(self, char_id: str) -> Any:
+        """Ambil bot terdaftar berdasarkan char_id (None bila tidak ada)."""
+        return self._bots.get(char_id)
+
     def other_name_for_user(self, user_id: int, source_bot: Any) -> str:
         """Nama karakter lain berdasarkan ID user Discord (untuk pemicu cemburu)."""
         char_id = self._user_to_char.get(int(user_id or 0))

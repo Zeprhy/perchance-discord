@@ -17,6 +17,7 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 - **§2.2 Streaming cancellation di sisi klien**: `GenerationCancelled`/`GenerationToken` + `begin_generation`/`cancel_active`/`end_generation` di bridge client; token dicek sebelum request, tiap token, dan retry; `!regenerate` & tombol Regenerate membatalkan generasi aktif sebelum lock, tombol dinonaktifkan langsung.
 - **§4.2 Backup / restore script**: `tools/backup.py` (`create_backup`, `verify_backup`, manifest SHA-256, backup SQLite via `Connection.backup()`, `--dry-run`, `--retention`, `--include-env`) dan `tools/restore.py` (verifikasi checksum, ekstraksi aman, rollback atomik, `--force`).
 - **§3.2 Regression / golden-master suite**: `tools/golden.py` (`render_case` deterministik dari prompt default, `run_case` dengan unified diff, `live_enabled` via `RUN_LIVE_GOLDEN`) + fixture `tests/golden/basic/`.
+- **§5 QOL `!relationship`/`!affinity`**: `commands/qol.py` (`handle_relationship_command`, `SPECIAL_SCENES`, matriks via `RPGroupCoordinator.get_bot`), ubah affinity relatif/absolut, unlock scene `Dekat`.
 
 ---
 
@@ -24,7 +25,6 @@ Sudah selesai & diarsipkan (tidak dibahas lagi di dokumen ini):
 
 | Fitur | Catatan pengait dengan kode existing |
 | --- | --- |
-| `!relationship` / `!affinity` | Affinity & label sudah ada di `core/rpg_state.py` dan tampil di `!profile`; yang baru: lihat/ubah nilai, matriks antar karakter, dan unlock scene khusus. |
 | `!schedule` / `!calendar` | `WORLD_STATE_KEYS = (location, time_of_day, atmosphere)` sudah ada; event berulang tinggal menulis ke `world_state` lewat jalur `!scene`/`!timeskip`. |
 | `!lang id/en/jp` | `DEFAULT_GLOBAL_SYSTEM_PROMPT` saat ini memaksa Bahasa Indonesia; toggle runtime perlu menyuntik aturan bahasa baru dan mengubah aturan default jadi dinamis. |
 

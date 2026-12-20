@@ -4,6 +4,7 @@ import discord
 
 from commands.actions import handle_action_command
 from commands.images import handle_generate_image, handle_imagine
+from commands.qol import handle_relationship_command
 from commands.replies import handle_continue, handle_edit, handle_regenerate
 from commands.roleplay import handle_customization_command, handle_roleplay_command
 from commands.special import (
@@ -48,6 +49,8 @@ ALL_COMMANDS = GLOBAL_COMMANDS | {
     "!regenerate",
     "!continue",
     "!edit",
+    "!relationship",
+    "!affinity",
 }
 
 
@@ -106,6 +109,8 @@ async def handle_feature_command(
         await handle_reset(bot, message, user_name)
     elif cmd == "!profile":
         await handle_profile(bot, message, user_name, arg)
+    elif cmd in {"!relationship", "!affinity"}:
+        await handle_relationship_command(bot, message, arg, user_name, user_persona)
     elif cmd in {"!mind", "!peek"}:
         await handle_mind_command(bot, message, cmd, arg, user_name, user_persona)
     elif cmd == "!text":

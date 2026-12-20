@@ -45,6 +45,8 @@ def build_help_embed() -> discord.Embed:
         value=(
             "**`!persona [nama | deskripsi]`** — Lihat atau ubah persona user\n"
             "**`!profile [@karakter]`** — Kartu profil: status, HUD, affinity, dunia & memori\n"
+            "**`!relationship [±N|nilai]`** (alias **`!affinity`**) — Lihat/ubah affinity, "
+            "matriks antar karakter, dan buka scene khusus saat `Dekat`\n"
             "**`!outfit [pakaian]`** — Lihat atau ganti outfit karakter\n"
             "**`!mode [mode]`** — Lihat atau ganti mode peran karakter\n\u200b"
         ),
