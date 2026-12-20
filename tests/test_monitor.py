@@ -180,3 +180,18 @@ def test_roleplay_page_dialog_segmented_control_wired(monkeypatch, tmp_path):
         assert hasattr(gui, "save_roleplay_settings")
     finally:
         root.destroy()
+
+
+def test_nudge_channel_config_renders_with_indicator(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        assert gui.nudge_channel_var is not None
+        assert hasattr(gui, "nudge_override_indicator")
+        assert isinstance(gui.nudge_widgets.get("chan_entry"), tk.Entry)
+    finally:
+        root.destroy()

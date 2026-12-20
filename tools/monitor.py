@@ -683,9 +683,21 @@ class BotMonitorGUI:
             wraplength=340,
         ).pack(anchor="w", fill=tk.X, pady=(2, 10))
 
-        # Baris channel ID.
-        chan_row = tk.Frame(inner, bg=PALETTE["surface"])
-        chan_row.pack(fill=tk.X, pady=(0, 10))
+        # ---- 1. Channel Configuration ----
+        chan_section = tk.Frame(inner, bg=PALETTE["surface"])
+        chan_section.pack(fill=tk.X, pady=(0, 10))
+
+        tk.Label(
+            chan_section,
+            text="Konfigurasi Channel",
+            bg=PALETTE["surface"],
+            fg=PALETTE["text"],
+            font=(FONT_FAMILY, 10, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+
+        chan_row = tk.Frame(chan_section, bg=PALETTE["surface"])
+        chan_row.pack(fill=tk.X, pady=(6, 4))
         tk.Label(
             chan_row,
             text="Channel ID:",
@@ -698,7 +710,6 @@ class BotMonitorGUI:
             chan_row,
             textvariable=self.nudge_channel_var,
             font=(FONT_FAMILY, 10),
-            width=22,
             bg=PALETTE["surface_alt"],
             fg=PALETTE["text"],
             insertbackground=PALETTE["text"],
@@ -708,7 +719,7 @@ class BotMonitorGUI:
             highlightbackground=PALETTE["border"],
             highlightcolor=PALETTE["accent"],
         )
-        chan_entry.pack(side=tk.LEFT, padx=(8, 8), ipady=3)
+        chan_entry.pack(side=tk.LEFT, padx=(8, 8), ipady=3, fill=tk.X, expand=True)
         make_button(
             chan_row,
             "Muat",
@@ -716,6 +727,26 @@ class BotMonitorGUI:
             variant="secondary",
         ).pack(side=tk.LEFT, ipady=2)
         self.nudge_widgets["chan_entry"] = chan_entry
+
+        tk.Label(
+            chan_section,
+            text="Cara dapatkan ID: aktifkan Developer Mode di Discord, klik kanan channel → Salin ID.",
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+            justify="left",
+        ).pack(anchor="w", pady=(4, 0))
+
+        self.nudge_override_indicator = tk.Label(
+            chan_section,
+            text="",
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 8, "bold"),
+            anchor="w",
+        )
+        self.nudge_override_indicator.pack(anchor="w", pady=(6, 0))
 
         # Main toggle.
         self.nudge_toggle_btn = make_button(
@@ -997,6 +1028,17 @@ class BotMonitorGUI:
         )
         self.nudge_toggle_btn.configure(text=enabled_label)
         self._set_nudge_status(f"Pengaturan channel {channel_id} dimuat.", "muted")
+        self._refresh_nudge_override_indicator(channel_id)
+
+    def _refresh_nudge_override_indicator(self, channel_id: int) -> None:
+        """Perbarui indikator apakah channel punya override atau mewarisi .env."""
+        key = str(channel_id)
+        if key in self.nudge_store._overrides:
+            self.nudge_override_indicator.configure(text="Override aktif (custom)")
+        else:
+            self.nudge_override_indicator.configure(
+                text="Menginherit konfigurasi .env"
+            )
 
     def _toggle_nudge_enabled(self) -> None:
         channel_id = self._current_channel_id()
@@ -1104,6 +1146,7 @@ class BotMonitorGUI:
         )
         self.nudge_toggle_btn.configure(text=enabled_label)
         self._set_nudge_status(f"Channel {channel_id} kembali ke default .env.", "muted")
+        self._refresh_nudge_override_indicator(channel_id)
 
     def _on_talkativeness_changed(self, value: str) -> None:
         if value == "custom":
