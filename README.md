@@ -209,6 +209,9 @@ Semua opsional; dibaca dari environment atau file `.env` di root proyek:
   hubungan antar karakter; `+10`/`-5` mengubah relatif, angka mengubah absolut. Saat
   label naik ke `Dekat`, scene khusus terbuka.
 - `!ooc <tanya>` / `!scene <latar>` / `!timeskip <waktu>` — kontrol roleplay.
+- `!schedule [list|add|apply|remove]` (alias `!calendar`) — kelola jadwal/event cerita:
+  `!schedule add <judul> | <waktu> | <lokasi> | <suasana>`, `list`, `apply <nomor>`
+  (menulis field non-kosong ke `world_state`), `remove <nomor>`.
 - `!outfit [pakaian]` / `!mode [mode]` — lihat atau ganti outfit/mode karakter.
 - `!mind <@karakter>` (alias `!peek`) — baca pikiran karakter lewat chat sementara,
   hasil ditampilkan sebagai spoiler tanpa mengotori riwayat RP utama.

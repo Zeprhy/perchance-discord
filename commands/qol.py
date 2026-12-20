@@ -8,6 +8,13 @@ from core.rpg_state import (
     affinity_milestone_hint,
     format_affinity,
 )
+from core.schedule import (
+    ScheduleEvent,
+    add_event,
+    apply_event_to_world,
+    list_events,
+    remove_event,
+)
 
 SPECIAL_SCENES: dict[str, str] = {
     "Dekat": (
@@ -111,3 +118,120 @@ async def handle_relationship_command(
     if new_label != old_label and new_label in SPECIAL_SCENES:
         lines.append(f"\n🎉 {SPECIAL_SCENES[new_label]}")
     await message.reply("\n".join(lines))
+
+
+def _save_session(session: Any) -> None:
+    save = getattr(session, "_save", None)
+    if callable(save):
+        try:
+            save()
+        except Exception:
+            pass
+
+
+def _format_schedule(events: list[ScheduleEvent]) -> str:
+    if not events:
+        return "*Belum ada jadwal/event.* Tambah: `!schedule add <judul> | <waktu> | <lokasi> | <suasana>`"
+    lines = ["**Jadwal & Event:**"]
+    for index, event in enumerate(events, start=1):
+        details = [part for part in (event.time_of_day, event.location, event.atmosphere) if part]
+        suffix = f" — {' · '.join(details)}" if details else ""
+        recurring = f" ({event.recurring})" if event.recurring else ""
+        lines.append(f"{index}. **{event.title}**{suffix}{recurring}")
+    lines.append("\nTerapkan: `!schedule apply <nomor>` · Hapus: `!schedule remove <nomor>`")
+    return "\n".join(lines)
+
+
+async def handle_schedule_command(
+    bot: Any,
+    message: Any,
+    arg: str,
+    user_name: str,
+    user_persona: str,
+) -> None:
+    session = _session_of(bot)
+    state = getattr(session, "state", None)
+    if session is None or not isinstance(state, dict):
+        await message.reply("*Karakter belum siap; kirim pesan biasa dulu.*")
+        return
+
+    text = (arg or "").strip()
+    lower = text.lower()
+    if not text or lower in {"list", "lihat", "calendar"}:
+        await message.reply(_format_schedule(list_events(state)))
+        return
+
+    if lower.startswith("add "):
+        raw = text[4:].strip()
+        parts = [part.strip() for part in raw.split("|")]
+        title = parts[0] if parts else ""
+        if not title:
+            await message.reply(
+                "*Format: `!schedule add <judul> | <waktu> | <lokasi> | <suasana>`*"
+            )
+            return
+        event = ScheduleEvent(
+            title=title,
+            time_of_day=parts[1] if len(parts) > 1 else "",
+            location=parts[2] if len(parts) > 2 else "",
+            atmosphere=parts[3] if len(parts) > 3 else "",
+            recurring=parts[4] if len(parts) > 4 else "",
+        )
+        try:
+            events = add_event(state, event)
+        except ValueError as exc:
+            await message.reply(f"*{exc}*")
+            return
+        _save_session(session)
+        await message.reply(
+            f"✅ Event jadwal ditambahkan: **{event.title}** "
+            f"(total {len(events)} event)."
+        )
+        return
+
+    if lower.startswith("apply ") or lower.startswith("terapkan "):
+        raw_index = text.split(None, 1)[1].strip() if " " in text else ""
+        events = list_events(state)
+        try:
+            index = int(raw_index)
+        except ValueError:
+            index = 0
+        if index < 1 or index > len(events):
+            await message.reply(
+                f"*Nomor event tidak valid. Pilih 1-{len(events) if events else 0}.*"
+            )
+            return
+        event = events[index - 1]
+        fields = apply_event_to_world(state, event)
+        setter = getattr(session, "set_world_state", None)
+        if callable(setter):
+            setter(**fields)
+        else:
+            world = state.get("world_state")
+            if not isinstance(world, dict):
+                world = {}
+                state["world_state"] = world
+            world.update(fields)
+            _save_session(session)
+        detail = ", ".join(f"{key}={value}" for key, value in fields.items()) or "tidak ada field"
+        await message.reply(f"✅ Event **{event.title}** diterapkan ke world_state ({detail}).")
+        return
+
+    if lower.startswith("remove ") or lower.startswith("hapus "):
+        raw_index = text.split(None, 1)[1].strip() if " " in text else ""
+        try:
+            index = int(raw_index)
+        except ValueError:
+            index = 0
+        removed = remove_event(state, index - 1)
+        if removed is None:
+            await message.reply("*Nomor event tidak valid.*")
+            return
+        _save_session(session)
+        await message.reply(f"🗑️ Event **{removed.title}** dihapus dari jadwal.")
+        return
+
+    await message.reply(
+        "*Format: `!schedule` / `!schedule list`, `!schedule add <judul> | <waktu> | "
+        "<lokasi> | <suasana>`, `!schedule apply <nomor>`, `!schedule remove <nomor>`.*"
+    )
