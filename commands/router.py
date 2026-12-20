@@ -5,6 +5,7 @@ import discord
 from commands.actions import handle_action_command
 from commands.images import handle_generate_image, handle_imagine
 from commands.qol import (
+    handle_event_command,
     handle_lang_command,
     handle_relationship_command,
     handle_schedule_command,
@@ -57,6 +58,7 @@ ALL_COMMANDS = GLOBAL_COMMANDS | {
     "!affinity",
     "!schedule",
     "!calendar",
+    "!event",
 }
 
 
@@ -124,6 +126,8 @@ async def handle_feature_command(
         await handle_relationship_command(bot, message, arg, user_name, user_persona)
     elif cmd in {"!schedule", "!calendar"}:
         await handle_schedule_command(bot, message, arg, user_name, user_persona)
+    elif cmd == "!event":
+        await handle_event_command(bot, message, arg, user_name, user_persona)
     elif cmd in {"!mind", "!peek"}:
         await handle_mind_command(bot, message, cmd, arg, user_name, user_persona)
     elif cmd == "!text":

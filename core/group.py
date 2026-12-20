@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import re
 import time
 from typing import Any, Optional
@@ -20,8 +21,12 @@ from core.config import (
     GROUP_PROACTIVE_MAX_PER_HOUR,
     GROUP_REACTION_COOLDOWN,
     GROUP_RP_ENABLED,
+    PROACTIVE_PAIR_EVERY,
+    SCENE_EVENT_CHANCE,
+    SCENE_EVENTS_ENABLED,
 )
 from core.prompts import load_user_persona
+from core.scene import SceneCoordinator, SceneEvent, SceneState
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +40,30 @@ PROACTIVE_PROMPT = (
     "sudah pernah ditanyakan, jangan menulis dialog/aksi untuk karakter lain, "
     "dan jangan menyebut bahwa kamu sedang memulai percakapan."
 )
+
+PROACTIVE_TEXT_PROMPT = (
+    "[INISIATIF KARAKTER]\n"
+    "Sebagai {name}, kirimkan pesan chat singkat dan natural kepada {user} yang "
+    "masih nyambung dengan adegan terakhir. Jangan menulis dialog/aksi untuk "
+    "karakter lain, dan biarkan ruang bagi {user} untuk membalas."
+)
+
+PROACTIVE_SOLO_PROMPT = (
+    "[INISIATIF KARAKTER]\n"
+    "Sebagai {name}, lakukan sesuatu sendirian yang natural dan masih nyambung "
+    "dengan adegan terakhir (misalnya menatap langit, menurunkan buku, atau "
+    "memutar musik). Jangan menulis dialog/aksi untuk karakter lain dan jangan "
+    "meminta {user} untuk berpartisipasi langsung."
+)
+
+PROACTIVE_PAIR_PROMPT = (
+    "[PERCAKAPAN KARAKTER]\n"
+    "Sebagai {name}, bicara secara natural dengan {target} di adegan ini. Buka "
+    "topik, tawarkan reaksi, atau lanjutkan percakapan yang sedang berlangsung. "
+    "Jangan menulis dialog/aksi untuk {target}."
+)
+
+PROACTIVE_VARIANTS = ("invite", "text", "solo")
 
 
 class RPGroupCoordinator:
@@ -53,7 +82,23 @@ class RPGroupCoordinator:
         proactive_max_per_hour: Optional[int] = None,
         proactive_check_interval: Optional[float] = None,
         clock: Optional[Any] = None,
+        scene: Optional[SceneCoordinator] = None,
+        rng: Optional[Any] = None,
+        scene_events_enabled: Optional[bool] = None,
+        scene_event_chance: Optional[float] = None,
+        pair_every: Optional[int] = None,
     ) -> None:
+        self.scene = scene or SceneCoordinator()
+        self._rng = rng if rng is not None else random
+        self.scene_events_enabled = (
+            SCENE_EVENTS_ENABLED if scene_events_enabled is None else scene_events_enabled
+        )
+        self.scene_event_chance = (
+            SCENE_EVENT_CHANCE if scene_event_chance is None else scene_event_chance
+        )
+        self.pair_every = PROACTIVE_PAIR_EVERY if pair_every is None else pair_every
+        self._proactive_round = 0
+        self._prompt_cursor = 0
         self.enabled = GROUP_RP_ENABLED if enabled is None else enabled
         self.max_depth = GROUP_CHAIN_MAX_DEPTH if max_depth is None else max_depth
         self.max_targets = (
@@ -95,6 +140,45 @@ class RPGroupCoordinator:
         self._proactive_cursor = 0
         self._proactive_task: Optional[asyncio.Task[Any]] = None
 
+    @staticmethod
+    def _channel_id(channel: Any) -> Any:
+        return getattr(channel, "id", channel)
+
+    def scene_context(self, channel: Any) -> str:
+        if channel is None:
+            return ""
+        return self.scene.context(self._channel_id(channel))
+
+    def set_scene(
+        self,
+        channel: Any,
+        *,
+        location: Optional[str] = None,
+        time_of_day: Optional[str] = None,
+        atmosphere: Optional[str] = None,
+    ) -> SceneState:
+        return self.scene.set_scene(
+            self._channel_id(channel),
+            location=location,
+            time_of_day=time_of_day,
+            atmosphere=atmosphere,
+        )
+
+    def push_scene_event(
+        self, channel: Any, description: str, kind: str = "ambient"
+    ) -> Optional[SceneEvent]:
+        return self.scene.push_event(self._channel_id(channel), description, kind)
+
+    def trigger_random_scene_event(
+        self, channel: Any, rng: Any = None
+    ) -> SceneEvent:
+        return self.scene.trigger_random_event(self._channel_id(channel), rng)
+
+    def note_active_character(self, channel: Any, char_id: str) -> None:
+        if channel is None or not char_id:
+            return
+        self.scene.add_active(self._channel_id(channel), char_id)
+
     def register(self, bot: Any) -> None:
         self._bots[bot.char_id] = bot
 
@@ -125,7 +209,7 @@ class RPGroupCoordinator:
 
     def note_activity(self, channel: Any, message: Any = None) -> None:
         """Catat aktivitas user terakhir per channel untuk pemicu inisiatif."""
-        if channel is None or isinstance(channel, discord.DMChannel):
+        if channel is None:
             return
         channel_id = int(getattr(channel, "id", 0) or 0)
         if not channel_id:
@@ -136,7 +220,7 @@ class RPGroupCoordinator:
 
     def start_proactive(self) -> None:
         """Jalankan loop inisiatif bila diaktifkan (idempoten)."""
-        if not self.enabled or not self.proactive_enabled or len(self._bots) < 2:
+        if not self.proactive_enabled or len(self._bots) < 1:
             return
         if self._proactive_task is not None and not self._proactive_task.done():
             return
@@ -177,9 +261,12 @@ class RPGroupCoordinator:
                 continue
             message = self._last_user_message.get(channel_id)
             channel = getattr(message, "channel", None)
-            if channel is None or isinstance(channel, discord.DMChannel):
+            if channel is None:
                 continue
-            if getattr(channel, "guild", None) is None:
+            is_multi = len(self._bots) > 1
+            if isinstance(channel, discord.DMChannel) and is_multi:
+                continue
+            if getattr(channel, "guild", None) is None and is_multi:
                 continue
             return channel_id
         return None
@@ -209,24 +296,74 @@ class RPGroupCoordinator:
             return None
         target = self._pick_proactive_bot()
         message = self._last_user_message.get(channel_id)
+    async def maybe_proactive(self, now: Optional[float] = None) -> Optional[Any]:
+        """Pilih satu karakter untuk memulai topik bila channel sudah sepi."""
+        if not self.proactive_enabled or len(self._bots) < 1:
+            return None
+        self._tasks = {task for task in self._tasks if not task.done()}
+        if self._tasks:
+            return None
+        current = self._clock() if now is None else now
+        channel_id = self._eligible_proactive_channel(current)
+        if channel_id is None:
+            return None
+        target = self._pick_proactive_bot()
+        message = self._last_user_message.get(channel_id)
         channel = getattr(message, "channel", None)
         if target is None or message is None or channel is None:
             return None
         self._last_proactive[channel_id] = current
         self._proactive_history.setdefault(channel_id, []).append(current)
-        task = asyncio.create_task(self._run_initiative(target, channel, message))
+
+        # Roll event adegan acak bila diaktifkan.
+        if self.scene_events_enabled:
+            self.scene.maybe_random_event(
+                channel_id,
+                rng=self._rng,
+                chance=self.scene_event_chance,
+                enabled=True,
+            )
+
+        # Tentukan jenis inisiatif: percakapan pasangan atau varian solo.
+        self._proactive_round += 1
+        ready = [
+            self._bots[char_id]
+            for char_id in sorted(self._bots)
+            if getattr(self._bots[char_id], "user", None) is not None
+        ]
+        if (
+            len(ready) >= 2
+            and self.pair_every
+            and self._proactive_round % self.pair_every == 0
+        ):
+            # ``target`` sudah diputar oleh _pick_proactive_bot; jadi sumber
+            # percakapan adalah target, pasangannya adalah bot lain.
+            source = target
+            others = [bot for bot in ready if bot is not source]
+            if others:
+                task = asyncio.create_task(
+                    self._run_pair_conversation(source, others[0], channel, message)
+                )
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
+                return source
+        variant = PROACTIVE_VARIANTS[self._prompt_cursor % len(PROACTIVE_VARIANTS)]
+        self._prompt_cursor += 1
+        task = asyncio.create_task(
+            self._run_initiative(target, channel, message, variant=variant)
+        )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return target
 
-    async def _run_initiative(self, target: Any, channel: Any, message: Any) -> None:
+    async def _run_initiative(
+        self, target: Any, channel: Any, message: Any, variant: str = "invite"
+    ) -> None:
         try:
             user_name, user_persona = load_user_persona(
                 DEFAULT_USER_NAME, DEFAULT_USER_PERSONA
             )
-            prompt = PROACTIVE_PROMPT.format(
-                name=target.card.get("name", "karakter")
-            )
+            prompt = self._initiative_prompt(variant, target)
             await target.generate_initiative(
                 channel, message, user_name, user_persona, prompt
             )
@@ -236,6 +373,66 @@ class RPGroupCoordinator:
             logger.warning(
                 "[PROACTIVE] %s gagal: %s", getattr(target, "char_id", "?"), exc
             )
+
+    async def _run_pair_conversation(
+        self, source: Any, target: Any, channel: Any, message: Any
+    ) -> None:
+        """Dua karakter berbincang satu sama lain tanpa pemicu user."""
+        try:
+            user_name, user_persona = load_user_persona(
+                DEFAULT_USER_NAME, DEFAULT_USER_PERSONA
+            )
+            source_name = str(source.card.get("name", "karakter"))
+            target_name = str(target.card.get("name", "karakter"))
+            pair_prompt = PROACTIVE_PAIR_PROMPT.format(
+                name=source_name, target=target_name, user=user_name
+            )
+            reply = await source.generate_initiative(
+                channel, message, user_name, user_persona, pair_prompt
+            )
+            if not reply:
+                return
+            last_replies = getattr(source, "_last_reply_messages", None)
+            sent = (
+                last_replies.get(getattr(channel, "id", 0))
+                if isinstance(last_replies, dict)
+                else None
+            )
+            if sent is None:
+                sent = message
+            reaction_prompt = (
+                f'[REAKSI KARAKTER LAIN: {source_name} baru saja berkata di adegan yang sama: '
+                f'"{reply}". Tanggapi secara natural dan singkat sebagai {target_name}, '
+                "selaraskan dengan adegan terkini. Jangan menulis dialog/aksi untuk karakter lain.]"
+            )
+            await target.kirim_dan_balas(
+                sent,
+                reaction_prompt,
+                user_name,
+                user_persona,
+                format_rp=True,
+                group_depth=1,
+                group_visited=frozenset({source.char_id}),
+                notify_group=True,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "[PROACTIVE] Percakapan %s <-> %s gagal: %s",
+                getattr(source, "char_id", "?"),
+                getattr(target, "char_id", "?"),
+                exc,
+            )
+
+    def _initiative_prompt(self, variant: str, target: Any) -> str:
+        name = str(target.card.get("name", "karakter"))
+        user = DEFAULT_USER_NAME
+        if variant == "text":
+            return PROACTIVE_TEXT_PROMPT.format(name=name, user=user)
+        if variant == "solo":
+            return PROACTIVE_SOLO_PROMPT.format(name=name, user=user)
+        return PROACTIVE_PROMPT.format(name=name, user=user)
 
     def name_for_author(self, author: Any) -> str:
         author_id = int(getattr(author, "id", 0) or 0)

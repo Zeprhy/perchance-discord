@@ -335,11 +335,20 @@ class CharacterBot(discord.Client):
                     except Exception:
                         memory_context = ""
                 vn_enabled = is_vn_enabled()
+                scene_context = ""
+                if self.group is not None:
+                    scene_fn = getattr(self.group, "scene_context", None)
+                    if callable(scene_fn):
+                        try:
+                            scene_context = scene_fn(channel) or ""
+                        except Exception:
+                            scene_context = ""
                 extra_parts = [
                     part.strip()
                     for part in (
                         roleplay_context,
                         continuity_warning,
+                        scene_context,
                         overlay,
                         memory_context,
                         language_instruction() if get_language() != "id" else "",
@@ -448,12 +457,19 @@ class CharacterBot(discord.Client):
                 try:
                     chat_id = await self.session.ensure_ready(user_name, user_persona)
                     group_context = ""
+                    scene_context = ""
                     if self.group is not None:
                         group_context = await self.group.collect_context(
                             self,
                             message.channel,
                             exclude_message_id=getattr(message, "id", None),
                         )
+                        scene_fn = getattr(self.group, "scene_context", None)
+                        if callable(scene_fn):
+                            try:
+                                scene_context = scene_fn(message.channel) or ""
+                            except Exception:
+                                scene_context = ""
                     roleplay_context = ""
                     context_fn = getattr(self.session, "roleplay_context", None)
                     if callable(context_fn):
@@ -480,6 +496,7 @@ class CharacterBot(discord.Client):
                     extra_parts = [
                         part.strip()
                         for part in (
+                            scene_context,
                             group_context,
                             roleplay_context,
                             continuity_warning,
@@ -803,6 +820,9 @@ class CharacterBot(discord.Client):
             note_activity = getattr(self.group, "note_activity", None)
             if callable(note_activity):
                 note_activity(message.channel, message)
+            note_active = getattr(self.group, "note_active_character", None)
+            if callable(note_active):
+                note_active(message.channel, getattr(self, "char_id", ""))
 
         is_mentioned = self.user in message.mentions
         is_dm = isinstance(message.channel, discord.DMChannel)

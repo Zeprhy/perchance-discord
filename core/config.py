@@ -80,11 +80,17 @@ GROUP_MAX_TARGETS_PER_REPLY = env_int("GROUP_MAX_TARGETS_PER_REPLY", 2)
 GROUP_REACTION_COOLDOWN = env_float("GROUP_REACTION_COOLDOWN", 12.0)
 
 # Inisiatif group RP: karakter memulai topik saat channel sudah sepi.
-GROUP_PROACTIVE_ENABLED = env_bool("GROUP_PROACTIVE_ENABLED", False)
+GROUP_PROACTIVE_ENABLED = env_bool("GROUP_PROACTIVE_ENABLED", True)
 GROUP_PROACTIVE_IDLE_SECONDS = env_float("GROUP_PROACTIVE_IDLE_SECONDS", 180.0)
 GROUP_PROACTIVE_COOLDOWN = env_float("GROUP_PROACTIVE_COOLDOWN", 300.0)
 GROUP_PROACTIVE_MAX_PER_HOUR = env_int("GROUP_PROACTIVE_MAX_PER_HOUR", 3)
 GROUP_PROACTIVE_CHECK_INTERVAL = env_float("GROUP_PROACTIVE_CHECK_INTERVAL", 30.0)
+
+# Scene adegan bersama & event acak (berlaku untuk 1+ karakter, termasuk DM).
+SCENE_EVENTS_ENABLED = env_bool("SCENE_EVENTS_ENABLED", True)
+SCENE_EVENT_CHANCE = env_float("SCENE_EVENT_CHANCE", 0.35)
+# Tiap berapa putaran inisiatif dipakai untuk percakapan pasangan karakter.
+PROACTIVE_PAIR_EVERY = env_int("PROACTIVE_PAIR_EVERY", 3)
 
 # Pembersihan karakter/chat remote yatim di bridge saat bot utama startup.
 ORPHAN_CLEANUP_ENABLED = env_bool("ORPHAN_CLEANUP_ENABLED", True)
