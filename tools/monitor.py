@@ -755,7 +755,7 @@ class BotMonitorGUI:
             self._toggle_nudge_enabled,
             variant="success",
         )
-        self.nudge_toggle_btn.pack(fill=tk.X, pady=(0, 12))
+        self.nudge_toggle_btn.pack(anchor="w", pady=(0, 12))
 
         # Talkativeness (5 preset + custom 0-100).
         talk_row = tk.Frame(inner, bg=PALETTE["surface"])

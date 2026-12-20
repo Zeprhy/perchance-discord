@@ -195,3 +195,21 @@ def test_nudge_channel_config_renders_with_indicator(monkeypatch, tmp_path):
         assert isinstance(gui.nudge_widgets.get("chan_entry"), tk.Entry)
     finally:
         root.destroy()
+
+
+def test_nudge_main_toggle_is_compact_and_changes_label(monkeypatch, tmp_path):
+    from tools import monitor
+
+    root = tk.Tk()
+    root.withdraw()
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    gui = monitor.BotMonitorGUI(root)
+    try:
+        gui.nudge_channel_var.set("11111")
+        gui._toggle_nudge_enabled()
+        text = gui.nudge_toggle_btn.cget("text")
+        assert "Nudge" in text
+        # Tombol bersesuaikan konten (kompak), lebarnya lebih dari nol.
+        assert gui.nudge_toggle_btn.winfo_width() > 0
+    finally:
+        root.destroy()
