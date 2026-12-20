@@ -49,3 +49,31 @@ def test_scene_event_chance_by_frequency():
     assert store.scene_event_chance(1, frequency="occasional") == 0.35
     assert store.scene_event_chance(1, frequency="frequent") == 0.60
     assert store.scene_event_chance(1, frequency="very_frequent") == 0.85
+
+
+def test_persist_and_reload_simulates_restart():
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "nudge_settings.json"
+        store = NudgeSettingsStore(state_path=path)
+        store.set(12345, NudgeSettings(enabled=False, talkativeness="very_talkative"))
+        # Simulasi restart: buat store baru dengan path yang sama
+        store2 = NudgeSettingsStore(state_path=path)
+        got = store2.get(12345)
+        assert got.enabled is False
+        assert got.talkativeness == "very_talkative"
+
+
+def test_corrupt_json_falls_back_to_default():
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "nudge_settings.json"
+        path.write_text("not valid json {{{")
+        store = NudgeSettingsStore(state_path=path)
+        got = store.get(12345)
+        assert got.enabled is True  # default
+        assert got.talkativeness == "balanced"
