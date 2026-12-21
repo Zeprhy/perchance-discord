@@ -578,9 +578,15 @@ class RPGroupCoordinator:
         if use_pair:
             scene_active = self._scene_active_bots(channel_id, ready)
             if len(scene_active) >= 2:
+<<<<<<< Updated upstream
                 candidates = scene_active[1:]
             else:
                 pair_source = target
+=======
+                pair_source = scene_active[0]
+                candidates = scene_active[1:]
+            else:
+>>>>>>> Stashed changes
                 candidates = [bot for bot in ready if bot is not pair_source]
             if not candidates:
                 use_pair = False

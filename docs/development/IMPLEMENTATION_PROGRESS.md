@@ -119,14 +119,15 @@ setelah counter ronde bertambah, pasangan yang sama boleh berbicara lagi.
 
 | Command | Result |
 |---------|--------|
-| `python -m pytest -q` | **381 passed, 1 warning** (warning pre-existing thread Tk di `tests/test_monitor.py`) |
-| `cd bridge && python -m pytest tests -q` | **15 passed** |
+| `python -m pytest -q` | **394 passed, 1 warning** (warning pre-existing thread Tk di `tests/test_monitor.py`) |
+| `cd bridge && python -m pytest tests -q` | **17 passed** |
+| `python -m pytest tests/test_batch1_review_fixes.py -q` | **13 passed** (regresi temuan review Batch 1 Fix 1–4) |
 | `python -m pytest tests/test_scene_participation.py -q` | **3 passed** |
 | `python -m pytest tests/test_scene_context_integration.py -q` | **4 passed** |
 | `python -m pytest tests/test_identity_consistency.py -q` | **5 passed** |
 | `python -m pytest tests/test_group_pair.py -q` | **4 passed** |
 | `python -m pytest tests/test_group_pair.py tests/test_identity_consistency.py tests/test_scene_context_integration.py tests/test_scene_participation.py tests/test_scene_integration.py tests/test_group.py tests/test_nudge_integration.py -q` | **51 passed** (integrasi Batch 1 + regresi user→character) |
-| `python -m py_compile core/bot.py core/group.py core/scene.py core/config.py tests/test_scene_participation.py tests/test_scene_context_integration.py tests/test_identity_consistency.py tests/test_group_pair.py` | **OK** |
+| `python -m py_compile core/bot.py core/group.py core/scene.py core/config.py tests/test_batch1_review_fixes.py tests/test_scene_participation.py tests/test_scene_context_integration.py tests/test_identity_consistency.py tests/test_group_pair.py` | **OK** |
 | `python -c "import core.bot, core.group, core.scene, core.config, core.app; print('imports ok')"` | **imports ok** |
 | `python -m tools.scan_secrets .` | **OK**, tidak ada secret baru |
 
@@ -159,6 +160,24 @@ per channel + eligibility active characters), serta pemahaman POV lintas karakte
 6. **Reaksi pasangan tidak memicu loop reaksi.**
    Balasan target pada pipeline pasangan tidak memanggil `maybe_schedule_reactions`,
    dan `group_visited` membawa id sumber untuk mencegah balasan langsung.
+
+## Tinjauan Temuan Code Review Batch 1 (Fix 1–4)
+
+Empat temuan dari code review Batch 1 diverifikasi terhadap kode saat ini
+(HEAD `b500506`, upstream `origin/main`, cabang `feat/nudge-settings`, working tree
+belum di-commit). Semua empat temuan dikonfirmasi sebagai bug dan diperbaiki dengan
+tes regresi di `tests/test_batch1_review_fixes.py` (13 tes).
+
+| No | Temuan | Prioritas | Status | File yang diubah | Catatan singkat |
+|----|--------|-----------|--------|------------------|-----------------|
+| 1 | `on_message` menandai **semua** karakter aktif di scene untuk setiap pesan non-command, sebelum generation/dispatch berhasil. | HIGH | **FIXED** | `core/bot.py` | Hapus `note_active_character` dari `on_message`; biarkan `note_activity` tanpa `char_id` untuk pesan RP genuina; tandai karakter aktif hanya setelah pengiriman berhasil di `kirim_dan_balas`/`generate_initiative`/`generate_pair_reply` (`sent is not None`). Pipeline pasangan mencatat sumber dan target. |
+| 2 | `_run_pair_conversation` mengirim `message` (pesan user asli) bukan balasan karakter sumber sebagai referensi reply Discord ke target. | MEDIUM | **FIXED** | `core/group.py`, `core/bot.py` | Kirim `sent` (balasan terakhir karakter sumber, fallback pesan user) sebagai `message`; `generate_pair_reply` terima `fallback_message` dengan fallback ke `channel.send` bila referensi gagal. |
+| 3 | Guard `_pair_visited` (`last_round >= next_round`) efektif tidak pernah mencegah repeat langsung; perlu diperbaiki agar pasangan yang baru dipakai tidak segera diulang bila ada alternatif. | MEDIUM | **FIXED** | `core/group.py` | Pasangan yang baru dipakai dilewati bila ada kandidat lain (`last_round >= next_round - 1`); pasangan sama bisa kembali setelah jendela satu ronde; karakter/alternatif tidak dikunci selamanya. |
+| 4 | `shared_dialogue_history` mengembalikan tuple eksternal immutable tetapi inner `dict` masih mutable → snapshot bisa diubah dari luar. | LOW | **FIXED** | `core/group.py`, `core/bot.py` | Perkenalkan `SharedDialogueEntry` (frozen dataclass `Mapping[str, str]`); `record_shared_dialogue` mengembalikan entry immutable; `shared_dialogue_history` mengembalikan tuple entry; konsumen (`_shared_dialogue_block`, `_normalize_shared_history`, formatter) menangani `Mapping`. |
+
+Hasil tes regresi baru: `tests/test_batch1_review_fixes.py` → **13 passed** (Fix 1 activity lifecycle ×5, Fix 2 pair reply reference/fallback ×3, Fix 3 pair exclusion ×2, Fix 4 immutable snapshot ×1).
+
+Verifikasi akhir terbaru: suite penuh **394 passed**, bridge **17 passed**, `py_compile` OK, import OK, secret scan OK, tanpa perubahan yang tidak terkait.
 
 ## Unresolved Risks / Notes
 
@@ -207,4 +226,4 @@ per channel + eligibility active characters), serta pemahaman POV lintas karakte
 
 Review diff Batch 1 (Task 2–5), putuskan commit, lalu lanjut ke Task 6–7 hanya
 setelah disetujui. Working tree saat ini belum di-commit dan tetap di branch
-`feat/nudge-settings` (HEAD `e2b97f2`).
+`feat/nudge-settings` (HEAD `b500506`, upstream `origin/main`).

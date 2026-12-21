@@ -165,7 +165,14 @@ async def test_scene_context_consistency(monkeypatch) -> None:
 
     assert expected in reactive_bridge.extra_instructions[-1]
     assert expected in proactive_bridge.extra_instructions[-1]
-    assert coordinator.scene_context(channel) == expected
+    # Partisipasi berhasil menandai karakter aktif di scene. Ini perilaku yang
+    # dimaksudkan: daftar aktif bertambah, tetapi metadata adegan (lokasi/waktu/
+    # suasana/event) tidak berubah dan tidak terduplikasi.
+    assert coordinator.scene.get(channel.id).active_characters == ["seika", "yume"]
+    final_scene = coordinator.scene_context(channel)
+    assert "Karakter aktif: seika, yume" in final_scene
+    assert final_scene.count("Kafe Senja") == 1
+    assert final_scene.count("Lampu meja berkedip") == 1
 
     # Partial scene fields tetap terformat; semua kosong menghasilkan "".
     coordinator.set_scene(channel, location="Perpustakaan", time_of_day="", atmosphere="")

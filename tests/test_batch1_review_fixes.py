@@ -185,6 +185,10 @@ class PairBot:
         user_id: int,
         *,
         pair_reply: str | None = "Balasan pair.",
+<<<<<<< Updated upstream
+=======
+        coordinator: RPGroupCoordinator | None = None,
+>>>>>>> Stashed changes
     ) -> None:
         self.char_id = char_id
         self.card = {"name": name}
@@ -193,6 +197,10 @@ class PairBot:
         self.initiatives: list[dict[str, Any]] = []
         self.pair_responses: list[dict[str, Any]] = []
         self._last_reply_messages: dict[int, Any] = {}
+<<<<<<< Updated upstream
+=======
+        self.coordinator = coordinator
+>>>>>>> Stashed changes
 
     async def generate_initiative(
         self,
@@ -232,6 +240,10 @@ class PairBot:
         shared_history: Any = None,
         group_depth: int = 1,
         group_visited: Any = None,
+<<<<<<< Updated upstream
+=======
+        fallback_message: Any = None,
+>>>>>>> Stashed changes
     ):
         self.pair_responses.append(
             {
@@ -246,6 +258,18 @@ class PairBot:
                 "group_visited": group_visited,
             }
         )
+<<<<<<< Updated upstream
+=======
+        # Mirror production CharacterBot.generate_pair_reply: mencatat
+        # dialog target ke riwayat bersama setelah balasan berhasil disusun.
+        if self.pair_reply_text is not None and self.coordinator is not None:
+            self.coordinator.record_shared_dialogue(
+                channel,
+                self.card.get("name", self.char_id),
+                self.pair_reply_text,
+                self.char_id,
+            )
+>>>>>>> Stashed changes
         return self.pair_reply_text
 
 
@@ -278,7 +302,11 @@ def _pair_setup(
     )
     coordinator.set_scene(channel, location="Kafe", time_of_day="malam")
     coordinator.push_scene_event(channel, "Lampu berkedip")
+<<<<<<< Updated upstream
     bots = [PairBot(char_id, name, user_id) for char_id, name, user_id in names]
+=======
+    bots = [PairBot(char_id, name, user_id, coordinator=coordinator) for char_id, name, user_id in names]
+>>>>>>> Stashed changes
     for bot in bots:
         coordinator.register(bot)
         coordinator.bind_user(bot)
@@ -547,8 +575,14 @@ async def test_pair_exclusion_skips_immediate_repeat_after_task_completed_and_al
     await _drain(coordinator)
     assert [task for task in coordinator._tasks if not task.done()] == []
     assert coordinator._proactive_rounds[key] == 2
+<<<<<<< Updated upstream
     assert _pairs_from_bots([a, b, c])[-1] != ("a", "b")
     assert _pairs_from_bots([a, b, c])[-1] == ("a", "c")
+=======
+    # Ronde kedua harus menjadi pasangan lain (a-c), bukan a-b langsung lagi.
+    assert (c.pair_responses[-1]["source_bot"].char_id, c.char_id) == ("a", "c")
+    assert len(b.pair_responses) == 1  # Bima tidak dipakai pada ronde kedua
+>>>>>>> Stashed changes
     await coordinator.close()
 
 
@@ -566,17 +600,32 @@ async def test_pair_guard_releases_after_exclusion_window_but_not_locked_forever
 
     assert await coordinator.maybe_proactive() is a
     await _drain(coordinator)
+<<<<<<< Updated upstream
     assert _pairs_from_bots([a, b, c])[-1] == ("a", "c")
+=======
+    assert (c.pair_responses[-1]["source_bot"].char_id, c.char_id) == ("a", "c")
+    assert len(b.pair_responses) == 1
+    assert len(c.pair_responses) == 1
+>>>>>>> Stashed changes
 
     # Ronde ketiga: exclusion window satu ronde sudah lewat, A-B boleh lagi.
     assert await coordinator.maybe_proactive() is a
     await _drain(coordinator)
     assert coordinator._proactive_rounds[key] == 3
+<<<<<<< Updated upstream
     assert _pairs_from_bots([a, b, c])[-1] == ("a", "b")
     # Guard tidak mengunci pasangan lain atau karakter aktif selamanya.
     assert len(a.initiatives) == 3
     assert len(c.pair_responses) == 1
     assert len(b.pair_responses) == 2
+=======
+    # Bima dipakai lagi pada ronde ketiga (window satu ronde sudah lewat).
+    assert len(b.pair_responses) == 2
+    assert (b.pair_responses[-1]["source_bot"].char_id, b.char_id) == ("a", "b")
+    # Guard tidak mengunci pasangan lain atau karakter aktif selamanya.
+    assert len(a.initiatives) == 3
+    assert len(c.pair_responses) == 1
+>>>>>>> Stashed changes
     await coordinator.close()
 
 

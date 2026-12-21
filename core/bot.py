@@ -1348,7 +1348,14 @@ class CharacterBot(discord.Client):
         other_names = self._other_character_names(teks_user, message)
         await self._catat_turn_rpg(other_names)
 
+<<<<<<< Updated upstream
         reply = await self.kirim_dan_balas(
+=======
+        # Partisipasi aktif dicatat di dalam kirim_dan_balas hanya saat pesan
+        # benar-benar terkirim (sent is not None); tidak perlu & tidak aman
+        # menandai di sini berdasarkan return value (bisa non-None tanpa send).
+        await self.kirim_dan_balas(
+>>>>>>> Stashed changes
             message, teks_user, user_name, user_persona, format_rp=True
         )
         if reply is not None:
