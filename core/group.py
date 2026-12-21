@@ -29,7 +29,7 @@ from core.config import (
     SCENE_EVENTS_ENABLED,
 )
 from core.prompts import load_user_persona
-from core.routing import parse_command
+from core.routing import LEADING_MENTION_RE, parse_command
 from core.scene import SceneCoordinator, SceneEvent, SceneState, format_scene_context
 from core.nudge_settings import (
     NudgeSettings,
@@ -187,6 +187,9 @@ class RPGroupCoordinator:
         self._proactive_task: Optional[asyncio.Task[Any]] = None
         self.nudge_store = nudge_store
         self._global_proactive_enabled = bool(GROUP_PROACTIVE_ENABLED)
+        self._in_flight: dict[int, float] = {}
+        self._completed: dict[int, float] = {}
+        self._route_lock: asyncio.Lock = asyncio.Lock()
 
     @staticmethod
     def _channel_id(channel: Any) -> Any:
@@ -508,6 +511,186 @@ class RPGroupCoordinator:
         if settings is None:
             return bool(self.proactive_enabled)
         return bool(settings.enabled)
+
+    def resolve_primary_addressee(
+        self, message: Any, receiving_bot: Any
+    ) -> Optional[str]:
+        """Tentukan primary addressee dari pesan Discord.
+
+        Prioritas deterministik:
+        1. Discord mention tepat satu CharacterBot -> char_id bot tersebut.
+        2. Reply-to pesan yang ditulis oleh CharacterBot -> char_id penulis.
+        3. DM channel -> char_id receiving_bot.
+        4. Nama karakter sebagai direct address di awal teks -> char_id karakter.
+        5. Tidak ada addressee yang jelas -> None.
+        """
+        # Priority 1: Discord mention tepat satu CharacterBot
+        bot_mentions: list[str] = []
+        for mention in getattr(message, "mentions", []) or []:
+            mention_id = getattr(mention, "id", None)
+            if mention_id is not None:
+                char_id = self._user_to_char.get(int(mention_id))
+                if (
+                    char_id
+                    and char_id in self._bots
+                    and char_id not in bot_mentions
+                ):
+                    bot_mentions.append(char_id)
+
+        if len(bot_mentions) == 1:
+            return bot_mentions[0]
+        if len(bot_mentions) > 1:
+            return None  # ambiguous
+
+        # Priority 2: Reply-to pesan yang ditulis oleh CharacterBot
+        ref_msg = getattr(message, "reference", None)
+        if ref_msg is not None:
+            resolved = getattr(ref_msg, "resolved", None)
+            if resolved is not None:
+                ref_author = getattr(resolved, "author", None)
+                if getattr(ref_author, "bot", False):
+                    ref_author_id = getattr(ref_author, "id", None)
+                    if ref_author_id is not None:
+                        char_id = self._user_to_char.get(int(ref_author_id))
+                        if char_id and char_id in self._bots:
+                            return char_id
+
+        # Priority 3: DM channel (tidak ada guild) -> receiving_bot
+        channel = getattr(message, "channel", None)
+        if getattr(channel, "guild", None) is None:
+            return receiving_bot.char_id
+
+        # Priority 4: Nama karakter atau char_id sebagai direct address di awal teks
+        content = getattr(message, "content", "") or ""
+        text = LEADING_MENTION_RE.sub("", content).strip()
+        if text:
+            matched: list[str] = []
+            for char_id, bot in self._bots.items():
+                candidates = [char_id]
+                card_name = str(bot.card.get("name", "")).strip()
+                if card_name:
+                    candidates.append(card_name)
+                for cand in candidates:
+                    if not cand:
+                        continue
+                    pattern = rf"^(?<!\w){re.escape(cand)}(?!\w)"
+                    if re.match(pattern, text, flags=re.IGNORECASE):
+                        matched.append(char_id)
+                        break
+            if len(matched) == 1:
+                return matched[0]
+            if len(matched) > 1:
+                return None  # ambiguous
+
+        # Priority 5: Tidak ada addressee yang jelas
+        return None
+
+    async def claim_message(self, message_id: int) -> bool:
+        """Claim atomic message ID untuk routing.
+
+        Mengembalikan True jika ID baru dan claim berhasil; False jika duplikat.
+        Hanya satu claim yang berhasil per message ID.
+        """
+        async with self._route_lock:
+            if message_id in self._in_flight or message_id in self._completed:
+                return False
+            self._in_flight[message_id] = self._clock()
+            return True
+
+    async def release_message(self, message_id: int, success: bool = True) -> None:
+        """Lepas claim message ID setelah generation selesai atau gagal.
+
+        Jika success True, pindahkan ke _completed (dengan TTL + bounded cache).
+        Jika success False, hapus dari _in_flight (boleh diclaim ulang setelah TTL).
+        """
+        async with self._route_lock:
+            if message_id not in self._in_flight:
+                return
+            self._in_flight.pop(message_id, None)
+            if success:
+                self._completed[message_id] = self._clock()
+                self._evict_completed()
+
+    def _evict_completed(self) -> None:
+        """Batasi ukuran _completed dan hapus entri yang sudah lewat TTL."""
+        now = self._clock()
+        ttl = 300.0
+        max_entries = 1000
+        expired = [
+            mid
+            for mid, stamp in self._completed.items()
+            if now - stamp > ttl
+        ]
+        for mid in expired:
+            self._completed.pop(mid, None)
+        if len(self._completed) > max_entries:
+            sorted_items = sorted(
+                self._completed.items(), key=lambda item: item[1]
+            )
+            for mid, _ in sorted_items[: len(self._completed) - max_entries]:
+                self._completed.pop(mid, None)
+
+    async def route_reactive(
+        self, message: Any, receiving_bot: Any
+    ) -> Optional[str]:
+        """Satu pemilik tunggal untuk reactive routing.
+
+        Melakukan claim message ID (sekali), activity tracking (sekali),
+        resolusi primary addressee, dan delegasi generation ke
+        CharacterBot terpilih via kirim_dan_balas().
+
+        Jika Seika menerima event terlebih dahulu tetapi Rena adalah
+        addressee, Rena yang menjalankan kirim_dan_balas(); Seika tidak.
+        """
+        message_id = getattr(message, "id", None)
+        claimed = False
+        if message_id is not None:
+            claimed = await self.claim_message(message_id)
+            if not claimed:
+                return None
+
+        try:
+            # Activity tracking sekali per message (dikelola coordinator,
+            # bukan per-bot). note_activity memfilter command secara internal.
+            note_activity = getattr(self, "note_activity", None)
+            if callable(note_activity):
+                note_activity(
+                    getattr(message, "channel", None), message
+                )
+
+            # Resolve primary addressee
+            char_id = self.resolve_primary_addressee(message, receiving_bot)
+            if char_id is None:
+                return None
+
+            # Ambil bot target dan delegasi generation
+            bot = self.get_bot(char_id)
+            if bot is None:
+                return None
+
+            # Ekstrak prompt text: hapus mention penerima dari konten
+            content = getattr(message, "content", "") or ""
+            bot_user_id = getattr(getattr(receiving_bot, "user", None), "id", None)
+            if bot_user_id is not None:
+                text = re.sub(
+                    r"[ \t]{2,}",
+                    " ",
+                    re.sub(rf"<@!?{bot_user_id}>", "", content),
+                ).strip()
+            else:
+                text = content.strip()
+
+            user_name, user_persona = load_user_persona(
+                DEFAULT_USER_NAME, DEFAULT_USER_PERSONA
+            )
+
+            reply = await bot.kirim_dan_balas(
+                message, text, user_name, user_persona, format_rp=True
+            )
+            return reply
+        finally:
+            if message_id is not None and claimed:
+                await self.release_message(message_id, success=True)
 
     def _allowed_variants(self, settings: Optional[NudgeSettings]) -> tuple[str, ...]:
         """Varian inisiatif yang diizinkan oleh toggle interaction behavior."""

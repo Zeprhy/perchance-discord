@@ -309,11 +309,13 @@ async def test_only_responding_bot_becomes_active_on_shared_message(monkeypatch)
     coordinator, channel, [seika, yume] = _setup_bots(monkeypatch, count=2)
     message = FakeMessage(channel, f"<@{seika.user.id}> Halo Seika", mentions=[seika.user])
 
-    # Bot yang tidak dituju menerima event yang sama tetapi tidak berpartisipasi.
+    # Coordinator men-dispatch ke addressee (seika) dari mana pun event diterima.
+    # Bot yang bukan addressee (yume) tidak pernah generate.
     await yume.on_message(message)
-    assert coordinator.scene.get(channel.id).active_characters == []
+    assert coordinator.scene.get(channel.id).active_characters == ["seika"]
     assert yume.bridge.instructions == []
 
+    # Pesan duplikat tidak menghasilkan dispatch kedua.
     await seika.on_message(message)
     assert coordinator.scene.get(channel.id).active_characters == ["seika"]
     assert len(seika.bridge.instructions) == 1

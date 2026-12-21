@@ -1305,18 +1305,9 @@ class CharacterBot(discord.Client):
             },
         )
 
-        is_mentioned = self.user in message.mentions
-        is_dm = isinstance(message.channel, discord.DMChannel)
-        is_name_triggered = self.cocok_trigger_nama(message.content)
-
-        ref_msg = await resolve_reference_message(message)
-        is_reply = isinstance(ref_msg, discord.Message) and ref_msg.author == self.user
-
-        teks_user = re.sub(
-            r"[ \t]{2,}", " ", re.sub(rf"<@!?{self.user.id}>", "", message.content)
-        ).strip()
-        is_targeted = is_mentioned or is_reply or is_dm or is_name_triggered
-        user_name, user_persona = load_user_persona(DEFAULT_USER_NAME, DEFAULT_USER_PERSONA)
+        user_name, user_persona = load_user_persona(
+            DEFAULT_USER_NAME, DEFAULT_USER_PERSONA
+        )
 
         parsed = parse_command(message.content)
         if parsed is not None:
@@ -1328,29 +1319,14 @@ class CharacterBot(discord.Client):
                 arg=cmd_arg,
                 user_name=user_name,
                 user_persona=user_persona,
-                is_targeted=is_targeted,
-                is_responder=self.is_responder(message, ref_msg),
+                is_targeted=False,
+                is_responder=False,
             )
             if handled:
                 return
 
-        # Hanya pesan RP genuine (bukan command) yang menggeser aktivitas
-        # channel. Partisipasi karakter baru dicatat setelah balasan/aksi
-        # benar-benar berhasil dikirim, bukan saat event Discord diterima.
-        if parsed is None and self.group is not None:
-            note_activity = getattr(self.group, "note_activity", None)
-            if callable(note_activity):
-                note_activity(message.channel, message)
-
-        if not is_targeted or not teks_user:
-            return
-
-        other_names = self._other_character_names(teks_user, message)
-        await self._catat_turn_rpg(other_names)
-
-        # Partisipasi aktif dicatat di dalam kirim_dan_balas hanya saat pesan
-        # benar-benar terkirim (sent is not None); tidak perlu & tidak aman
-        # menandai di sini berdasarkan return value (bisa non-None tanpa send).
-        await self.kirim_dan_balas(
-            message, teks_user, user_name, user_persona, format_rp=True
-        )
+        # Delegasi routing reaktif ke coordinator (pemilik tunggal claim/dispatch).
+        # Coordinator melakukan claim message ID, activity tracking, resolusi
+        # addressee, dan delegation ke CharacterBot yang tepat.
+        if self.group is not None:
+            await self.group.route_reactive(message, receiving_bot=self)
