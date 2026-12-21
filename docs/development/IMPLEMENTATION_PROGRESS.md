@@ -164,7 +164,7 @@ per channel + eligibility active characters), serta pemahaman POV lintas karakte
 ## Tinjauan Temuan Code Review Batch 1 (Fix 1–4)
 
 Empat temuan dari code review Batch 1 diverifikasi terhadap kode saat ini
-(HEAD `b500506`, upstream `origin/main`, cabang `feat/nudge-settings`, working tree
+(HEAD `b62f7a4`, upstream `origin/main`, cabang `feat/nudge-settings`, working tree
 belum di-commit). Semua empat temuan dikonfirmasi sebagai bug dan diperbaiki dengan
 tes regresi di `tests/test_batch1_review_fixes.py` (13 tes).
 
@@ -226,4 +226,4 @@ Verifikasi akhir terbaru: suite penuh **394 passed**, bridge **17 passed**, `py_
 
 Review diff Batch 1 (Task 2–5), putuskan commit, lalu lanjut ke Task 6–7 hanya
 setelah disetujui. Working tree saat ini belum di-commit dan tetap di branch
-`feat/nudge-settings` (HEAD `b500506`, upstream `origin/main`).
+`feat/nudge-settings` (HEAD `b62f7a4`, upstream `origin/main`).
