@@ -13,6 +13,7 @@ from commands.qol import (
 )
 from commands.replies import handle_continue, handle_edit, handle_regenerate
 from commands.roleplay import handle_customization_command, handle_roleplay_command
+from commands.talkto import handle_talkto_command
 from commands.special import (
     handle_mind_command,
     handle_sleep_command,
@@ -61,6 +62,8 @@ ALL_COMMANDS = GLOBAL_COMMANDS | {
     "!calendar",
     "!event",
     "!nudge",
+    "!bicara",
+    "!ajak",
 }
 
 
@@ -132,6 +135,8 @@ async def handle_feature_command(
         await handle_event_command(bot, message, arg, user_name, user_persona)
     elif cmd == "!nudge":
         await handle_nudge_command(bot, message, cmd, arg, user_name, user_persona)
+    elif cmd in {"!bicara", "!ajak"}:
+        await handle_talkto_command(bot, message, cmd, arg, user_name, user_persona, is_targeted, is_responder)
     elif cmd in {"!mind", "!peek"}:
         await handle_mind_command(bot, message, cmd, arg, user_name, user_persona)
     elif cmd == "!text":
