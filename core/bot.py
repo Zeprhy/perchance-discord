@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Optional
 
 import discord
@@ -20,6 +21,7 @@ from core.bridge_client import (
 from core.cache import file_signature
 from core.cleanup import cleanup_orphan_remotes
 from core.correlation import new_correlation_id, set_correlation_id
+from core import config as core_config
 from core.config import (
     DEFAULT_USER_NAME,
     DEFAULT_USER_PERSONA,
@@ -49,6 +51,85 @@ from ui.views import RPResponseView
 logger = logging.getLogger(__name__)
 
 STREAM_PREFIX_RE = re.compile(r"^\s*\[\[[^\]\n]+\]\]\s*:\s*")
+IDENTITY_PLACEHOLDER_RE = re.compile(r"\{\{\s*(char|user)\s*\}\}", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class InteractionContext:
+    """Konteks satu interaksi yang immutable; tidak ada state global mutable."""
+
+    speaker: str
+    recipient: str
+    speaker_char_id: str = ""
+    recipient_char_id: str = ""
+    channel_id: Optional[int] = None
+    scene_context: str = ""
+    shared_history: tuple[tuple[str, str], ...] = ()
+    personal_context: str = ""
+    identity_check: bool = True
+
+    @property
+    def speaker_tag(self) -> str:
+        return f"[SPEAKER: {self.speaker}]"
+
+    @property
+    def recipient_tag(self) -> str:
+        return f"[RECIPIENT: {self.recipient}]"
+
+    @property
+    def speaker_char(self) -> str:
+        return self.speaker
+
+    @property
+    def recipient_char(self) -> str:
+        return self.recipient
+
+    @property
+    def shared_dialogue_history(self) -> tuple[tuple[str, str], ...]:
+        return self.shared_history
+
+    def resolve_placeholders(self, text: str) -> str:
+        """Resolve {{char}} -> pembicara dan {{user}} -> penerima interaksi ini."""
+        def replace(match: re.Match[str]) -> str:
+            token = match.group(1).lower()
+            return self.speaker if token == "char" else self.recipient
+
+        return IDENTITY_PLACEHOLDER_RE.sub(replace, str(text or ""))
+
+    def shared_history_block(self) -> str:
+        if not self.shared_history:
+            return ""
+        lines = ["[RIWAYAT DIALOG BERSAMA]"]
+        for speaker, text in self.shared_history[-10:]:
+            label = speaker or "Karakter"
+            lines.append(f"- {label}: {text[:350]}")
+        return "\n".join(lines)
+
+    def identity_block(self) -> str:
+        lines = ["[IDENTITAS INTERAKSI]", self.speaker_tag, self.recipient_tag]
+        if self.identity_check:
+            lines.append(
+                f"Kamu adalah {self.speaker}. Penerima adalah {self.recipient}."
+            )
+            lines.append(
+                f"Hanya tulis dialog dan aksi sebagai {self.speaker}; jangan menulis "
+                f"dialog, aksi, atau sudut pandang {self.recipient} maupun karakter lain."
+            )
+        return "\n".join(lines)
+
+    def prompt_block(self) -> str:
+        parts = [self.identity_block()]
+        if self.personal_context.strip():
+            parts.append(
+                "[KONTEKS PRIBADI KARAKTER]\n"
+                + self.resolve_placeholders(self.personal_context.strip())
+            )
+        if self.scene_context.strip():
+            parts.append(self.resolve_placeholders(self.scene_context.strip()))
+        history = self.shared_history_block()
+        if history:
+            parts.append(history)
+        return "\n\n".join(parts)
 
 
 def _preview_stream_text(raw: str) -> str:
@@ -305,6 +386,149 @@ class CharacterBot(discord.Client):
                 extra_instruction=extra_instruction,
             )
 
+    def _shared_dialogue_block(self, channel: Any) -> str:
+        """Blok riwayat dialog bersama lintas karakter; aman untuk group lama."""
+        group = getattr(self, "group", None)
+        if group is None or channel is None:
+            return ""
+        formatter = getattr(group, "format_shared_dialogue_history", None)
+        if callable(formatter):
+            try:
+                return formatter(channel) or ""
+            except Exception:
+                return ""
+        getter = getattr(group, "shared_dialogue_history", None)
+        if not callable(getter):
+            return ""
+        try:
+            entries = getter(channel) or ()
+        except Exception:
+            return ""
+        if not entries:
+            return ""
+        lines = ["[RIWAYAT DIALOG BERSAMA]"]
+        for entry in entries:
+            if isinstance(entry, dict):
+                lines.append(f"- {entry.get('speaker', 'Karakter')}: {entry.get('text', '')}")
+        return "\n".join(lines)
+
+    def _record_shared_dialogue(self, channel: Any, text: str) -> None:
+        """Catat dialog yang dihasilkan karakter ke riwayat bersama coordinator."""
+        group = getattr(self, "group", None)
+        if group is None or channel is None:
+            return
+        recorder = getattr(group, "record_shared_dialogue", None)
+        if not callable(recorder):
+            return
+        try:
+            recorder(
+                channel,
+                self.card.get("name", getattr(self, "char_id", "Karakter")),
+                text,
+                getattr(self, "char_id", ""),
+            )
+        except Exception:
+            pass
+
+    @staticmethod
+    def _identity_parts(value: Any, fallback_name: str, fallback_id: str = "") -> tuple[str, str]:
+        if value is None:
+            return fallback_name, fallback_id
+        if isinstance(value, str):
+            return value.strip() or fallback_name, fallback_id
+        if isinstance(value, dict):
+            name = str(value.get("name") or value.get("char_id") or fallback_name).strip()
+            return name or fallback_name, str(value.get("char_id") or fallback_id)
+        card = getattr(value, "card", None)
+        name = ""
+        if isinstance(card, dict):
+            name = str(card.get("name") or "").strip()
+        if not name:
+            name = str(
+                getattr(value, "display_name", None)
+                or getattr(value, "name", None)
+                or fallback_name
+            ).strip()
+        return name or fallback_name, str(getattr(value, "char_id", "") or fallback_id)
+
+    @staticmethod
+    def _normalize_shared_history(shared_history: Any) -> tuple[tuple[str, str], ...]:
+        if shared_history is None:
+            return ()
+        if isinstance(shared_history, str):
+            entries: list[tuple[str, str]] = []
+            for raw_line in shared_history.splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("["):
+                    continue
+                if line.startswith("- "):
+                    line = line[2:].strip()
+                if ":" in line:
+                    speaker, text = line.split(":", 1)
+                else:
+                    speaker, text = "", line
+                if text.strip():
+                    entries.append((speaker.strip() or "Karakter", text.strip()[:500]))
+            return tuple(entries)
+        normalized: list[tuple[str, str]] = []
+        for item in shared_history:
+            if isinstance(item, dict):
+                speaker = str(item.get("speaker") or "Karakter")
+                text = str(item.get("text") or "")
+            elif isinstance(item, (tuple, list)) and len(item) >= 2:
+                speaker = str(item[0] or "Karakter")
+                text = str(item[1] or "")
+            else:
+                speaker, text = "Karakter", str(item or "")
+            if text.strip():
+                normalized.append((speaker.strip() or "Karakter", text.strip()[:500]))
+        return tuple(normalized)
+
+    def _supports_interaction_context(self) -> bool:
+        group = getattr(self, "group", None)
+        return group is not None and callable(getattr(group, "scene_context", None))
+
+    def _build_interaction_context(
+        self,
+        speaker_char: Any = None,
+        recipient_char: Any = None,
+        scene_context: str = "",
+        shared_history: Any = None,
+        personal_context: str = "",
+        *,
+        channel: Any = None,
+    ) -> InteractionContext:
+        """Bangun InteractionContext immutable untuk satu interaksi."""
+        card = getattr(self, "card", None)
+        card_name = card.get("name") if isinstance(card, dict) else ""
+        fallback_name = str(card_name or getattr(self, "char_id", "Karakter"))
+        speaker, speaker_id = self._identity_parts(
+            speaker_char if speaker_char is not None else self,
+            fallback_name,
+            str(getattr(self, "char_id", "")),
+        )
+        recipient, recipient_id = self._identity_parts(recipient_char, "User", "")
+        channel_id: Optional[int] = None
+        if channel is not None:
+            raw_channel = getattr(channel, "id", channel)
+            try:
+                channel_id = int(raw_channel)
+            except (TypeError, ValueError):
+                channel_id = None
+        return InteractionContext(
+            speaker=speaker,
+            recipient=recipient or "User",
+            speaker_char_id=speaker_id,
+            recipient_char_id=recipient_id,
+            channel_id=channel_id,
+            scene_context=str(scene_context or "").strip(),
+            shared_history=self._normalize_shared_history(shared_history),
+            personal_context=str(personal_context or "").strip(),
+            identity_check=bool(
+                getattr(core_config, "CHARACTER_IDENTITY_CHECK", True)
+            ),
+        )
+
     async def generate_initiative(
         self,
         channel: Any,
@@ -312,11 +536,14 @@ class CharacterBot(discord.Client):
         user_name: str,
         user_persona: str,
         prompt: str,
+        *,
+        recipient_char: Any = None,
     ) -> Optional[str]:
         """Karakter memulai topik sendiri tanpa pesan user baru.
 
         Berbeda dari ``kirim_dan_balas``: tidak mengirim pesan user palsu ke
-        bridge, jadi histori RP tetap bersih.
+        bridge, jadi histori RP tetap bersih. ``recipient_char`` dipakai untuk
+        percakapan karakter-ke-karakter agar tag penerima tidak salah ke user.
         """
         async with self.turn_lock:
             try:
@@ -343,18 +570,54 @@ class CharacterBot(discord.Client):
                             scene_context = scene_fn(channel) or ""
                         except Exception:
                             scene_context = ""
+                shared_history = self._shared_dialogue_block(channel)
+                group_context = ""
+                if self.group is not None:
+                    collector = getattr(self.group, "collect_context", None)
+                    if callable(collector):
+                        try:
+                            group_context = (
+                                await collector(
+                                    self,
+                                    channel,
+                                    exclude_message_id=getattr(message, "id", None),
+                                )
+                                or ""
+                            )
+                        except Exception:
+                            group_context = ""
+                interaction_ctx = None
+                interaction_block = ""
+                if self._supports_interaction_context():
+                    interaction_ctx = self._build_interaction_context(
+                        self,
+                        recipient_char if recipient_char is not None else user_name,
+                        scene_context,
+                        shared_history,
+                        overlay or roleplay_context,
+                        channel=channel,
+                    )
+                    interaction_block = interaction_ctx.identity_block()
+                resolved_prompt = (
+                    interaction_ctx.resolve_placeholders(prompt)
+                    if interaction_ctx is not None
+                    else prompt
+                )
                 extra_parts = [
                     part.strip()
                     for part in (
+                        interaction_block,
                         roleplay_context,
                         continuity_warning,
                         scene_context,
+                        group_context,
+                        shared_history,
                         overlay,
                         memory_context,
                         language_instruction() if get_language() != "id" else "",
                         dialogue_length_instruction(),
                         VN_INSTRUCTION if vn_enabled else "",
-                        prompt,
+                        resolved_prompt,
                     )
                     if part and part.strip()
                 ]
@@ -383,6 +646,7 @@ class CharacterBot(discord.Client):
                     reply_view.attach_message(sent)
                 channel_id = getattr(channel, "id", 0)
                 self._last_reply_messages[channel_id] = sent
+                self._record_shared_dialogue(channel, reply_text)
                 await self._set_active_reply_view(channel_id, sent, reply_view)
                 return reply_text
             except (httpx.HTTPStatusError, BridgeGenerationError) as exc:
@@ -397,6 +661,128 @@ class CharacterBot(discord.Client):
             except Exception as exc:
                 logger.warning(
                     "[PROACTIVE %s] Gagal memulai inisiatif: %s", self.card["name"], exc
+                )
+                return None
+
+    async def generate_pair_reply(
+        self,
+        channel: Any,
+        message: Any,
+        source_bot: Any,
+        source_text: str,
+        user_name: str,
+        user_persona: str,
+        *,
+        prompt: str = "",
+        scene_context: str = "",
+        shared_history: Any = None,
+        group_depth: int = 1,
+        group_visited: Optional[frozenset[str]] = None,
+    ) -> Optional[str]:
+        """Tanggapi dialog karakter lain lewat pipeline pasangan khusus.
+
+        Tidak memanggil ``_kirim_dan_generate``/``kirim_dan_balas`` karena itu
+        akan mengirim dialog karakter sebagai pesan user palsu ke bridge.
+        """
+        async with self.turn_lock:
+            try:
+                chat_id = await self.session.ensure_ready(user_name, user_persona)
+                context_fn = getattr(self.session, "roleplay_context", None)
+                roleplay_context = context_fn(user_name) if callable(context_fn) else ""
+                warn_fn = getattr(self.session, "continuity_warning", None)
+                continuity_warning = warn_fn(self.group) if callable(warn_fn) else ""
+                overlay_fn = getattr(self.session, "character_prompt", None)
+                overlay = overlay_fn(user_name) if callable(overlay_fn) else ""
+                memory_context = ""
+                memory_fn = getattr(self.session, "memory_context", None)
+                if callable(memory_fn):
+                    try:
+                        memory_context = await memory_fn() or ""
+                    except Exception:
+                        memory_context = ""
+                vn_enabled = is_vn_enabled()
+                if not scene_context and self.group is not None:
+                    scene_fn = getattr(self.group, "scene_context", None)
+                    if callable(scene_fn):
+                        try:
+                            scene_context = scene_fn(channel) or ""
+                        except Exception:
+                            scene_context = ""
+                if shared_history is None:
+                    shared_history = self._shared_dialogue_block(channel)
+                context = self._build_interaction_context(
+                    self,
+                    source_bot if source_bot is not None else user_name,
+                    scene_context,
+                    shared_history,
+                    overlay or roleplay_context,
+                    channel=channel,
+                )
+                reaction_prompt = prompt or (
+                    f'[REAKSI KARAKTER LAIN: {context.recipient} baru saja berkata di '
+                    f'adegan yang sama: "{source_text}". Tanggapi secara natural dan '
+                    f"singkat sebagai {context.speaker}, selaraskan dengan adegan terkini. "
+                    "Jangan menulis dialog/aksi untuk karakter lain.]"
+                )
+                extra_parts = [
+                    part.strip()
+                    for part in (
+                        context.identity_block(),
+                        roleplay_context,
+                        continuity_warning,
+                        context.scene_context,
+                        context.shared_history_block(),
+                        overlay,
+                        memory_context,
+                        language_instruction() if get_language() != "id" else "",
+                        dialogue_length_instruction(),
+                        VN_INSTRUCTION if vn_enabled else "",
+                        context.resolve_placeholders(reaction_prompt),
+                    )
+                    if part and part.strip()
+                ]
+                balasan = await self._generate_retry(
+                    chat_id, extra_instruction="\n\n".join(extra_parts)
+                )
+                if not balasan:
+                    return None
+                reply_text = balasan
+                vn_choices: list[Any] = []
+                if vn_enabled:
+                    reply_text, vn_choices = parse_vn_choices(balasan)
+                reply_view = RPResponseView(self, choices=vn_choices, invoker_id=None)
+                embed_color = embed_color_for_session(getattr(self, "session", None))
+                sent = await send_formatted_reply(
+                    message,
+                    reply_text,
+                    view=reply_view,
+                    embed_color=embed_color,
+                )
+                if sent is None:
+                    return None
+                if hasattr(reply_view, "attach_message"):
+                    reply_view.attach_message(sent)
+                channel_id = getattr(channel, "id", 0)
+                self._last_reply_messages[channel_id] = sent
+                self._record_shared_dialogue(channel, reply_text)
+                await self._set_active_reply_view(channel_id, sent, reply_view)
+                return reply_text
+            except (httpx.HTTPStatusError, BridgeGenerationError) as exc:
+                if isinstance(exc, httpx.HTTPStatusError):
+                    status = exc.response.status_code
+                else:
+                    status = exc.status_code
+                logger.warning(
+                    "[PAIR %s] HTTP %s saat menanggapi karakter lain.",
+                    self.card["name"],
+                    status,
+                )
+                return None
+            except Exception as exc:
+                logger.warning(
+                    "[PAIR %s] Gagal menanggapi karakter lain: %s",
+                    self.card["name"],
+                    exc,
                 )
                 return None
 
@@ -493,11 +879,31 @@ class CharacterBot(discord.Client):
                     dialogue_instruction = (
                         dialogue_length_instruction() if format_rp else ""
                     )
+                    shared_history = self._shared_dialogue_block(message.channel)
+                    interaction_ctx = None
+                    interaction_block = ""
+                    if self._supports_interaction_context():
+                        interaction_ctx = self._build_interaction_context(
+                            self,
+                            user_name,
+                            scene_context,
+                            shared_history,
+                            character_overlay or roleplay_context,
+                            channel=message.channel,
+                        )
+                        interaction_block = interaction_ctx.identity_block()
+                    resolved_prompt_text = (
+                        interaction_ctx.resolve_placeholders(prompt_text)
+                        if interaction_ctx is not None
+                        else prompt_text
+                    )
                     extra_parts = [
                         part.strip()
                         for part in (
+                            interaction_block,
                             scene_context,
                             group_context,
+                            shared_history,
                             roleplay_context,
                             continuity_warning,
                             character_overlay,
@@ -522,7 +928,7 @@ class CharacterBot(discord.Client):
                             chat_id,
                             user_name,
                             user_persona,
-                            prompt_text,
+                            resolved_prompt_text,
                             extra_instruction=extra_instruction,
                             on_token=on_token if use_stream else None,
                             on_retry=cleanup_preview if use_stream else None,
@@ -572,6 +978,7 @@ class CharacterBot(discord.Client):
                     if sent is not None:
                         channel_id = getattr(message.channel, "id", 0)
                         self._last_reply_messages[channel_id] = sent
+                        self._record_shared_dialogue(message.channel, reply_text)
                         logger.info(
                             "[REPLY %s] Balasan terkirim",
                             self.card.get(
@@ -816,14 +1223,6 @@ class CharacterBot(discord.Client):
             },
         )
 
-        if self.group is not None:
-            note_activity = getattr(self.group, "note_activity", None)
-            if callable(note_activity):
-                note_activity(message.channel, message)
-            note_active = getattr(self.group, "note_active_character", None)
-            if callable(note_active):
-                note_active(message.channel, getattr(self, "char_id", ""))
-
         is_mentioned = self.user in message.mentions
         is_dm = isinstance(message.channel, discord.DMChannel)
         is_name_triggered = self.cocok_trigger_nama(message.content)
@@ -852,6 +1251,16 @@ class CharacterBot(discord.Client):
             )
             if handled:
                 return
+
+        # Hanya pesan RP genuine (bukan command) yang dicatat sebagai aktivitas
+        # dan menandai karakter aktif di scene channel.
+        if parsed is None and self.group is not None:
+            note_activity = getattr(self.group, "note_activity", None)
+            if callable(note_activity):
+                note_activity(message.channel, message)
+            note_active = getattr(self.group, "note_active_character", None)
+            if callable(note_active):
+                note_active(message.channel, getattr(self, "char_id", ""))
 
         if not is_targeted or not teks_user:
             return

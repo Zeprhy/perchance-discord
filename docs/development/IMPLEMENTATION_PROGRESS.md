@@ -1,122 +1,210 @@
 # Implementation Progress
 
-## Current Status: TASK 1 IMPLEMENTED — PENDING REVIEW
+## Current Status: BATCH 1 COMPLETE — TASKS 2–5 (UNCOMMITTED, PENDING REVIEW)
 
-Task 1 (Nudge Integration) telah diimplementasikan dan diverifikasi. Belum ada commit
-karena hasil implementasi harus direview terlebih dahulu. Task 2–7 belum dimulai.
+Task 1 (Nudge Integration) sudah di-commit pada `e2b97f2` (`Refactor : NudgeSystem`).
+Batch 1 mengerjakan Task 2–5 secara berurutan dengan TDD, tanpa commit dan tanpa
+menyentuh Task 6–7. Review Task 1 masih memiliki temuan yang belum ditutup; temuan
+yang secara langsung memblokir Task 2–5 diperbaiki seminimal mungkin dan dicatat
+di bagian "Unresolved Risks / Notes".
 
 ## Task Status Overview
 
 | Stage | Task | Status |
 |-------|------|--------|
-| 1️⃣ | Nudge Integration | IMPLEMENTED — pending review (uncommitted) |
-| 2️⃣ | Character Activity & Scene Participation | NOT_STARTED |
-| 3️⃣ | Shared Scene Context & Dialogue History | NOT_STARTED |
-| 4️⃣ | Speaker Identity & Interaction Context | NOT_STARTED |
-| 5️⃣ | Character-to-Character Conversation Pipeline | NOT_STARTED |
+| 1️⃣ | Nudge Integration | COMMITTED (`e2b97f2`) — unresolved review findings recorded |
+| 2️⃣ | Character Activity & Scene Participation | IMPLEMENTED — 3 targeted tests green (uncommitted) |
+| 3️⃣ | Shared Scene Context & Dialogue History | IMPLEMENTED — 4 targeted tests green (uncommitted) |
+| 4️⃣ | Speaker Identity & Interaction Context | IMPLEMENTED — 5 targeted tests green (uncommitted) |
+| 5️⃣ | Character-to-Character Conversation Pipeline | IMPLEMENTED — 4 targeted tests green (uncommitted) |
 | 6️⃣ | Natural Conversation & Repetition Prevention | NOT_STARTED |
 | 7️⃣ | Application Wiring, Regression & Documentation | NOT_STARTED |
 
-## Task 1 — Implemented Changes
+## Task 1 — Committed Baseline
+
+Task 1 sudah berada di `e2b97f2` sebelum Batch 1 dimulai. Perubahan Batch 1 tidak
+mengulang refactor Task 1 secara luas; hanya bagian yang beririsan langsung dengan
+Task 2–5 yang disentuh:
+
+- `core/group.py`: gating varian inisiatif (`_allowed_variants`) kini mengikuti
+  `allow_character_to_user` / `allow_solo_activity` tanpa fallback paksa ke
+  `invite`; `maybe_proactive` menentukan aksi valid sebelum meng-commit cooldown,
+  kuota, dan counter ronde; gate channel dicek ulang di runner.
+- `core/config.py`: menambah `CHARACTER_IDENTITY_CHECK` (Task 4).
+
+## Task 2 — Character Activity & Scene Participation
 
 ### Changed Files
 
 | File | Change |
 |------|--------|
-| `core/nudge_settings.py` | Tambah helper `apply_settings_to_coordinator(settings, coordinator)` untuk menerapkan snapshot `NudgeSettings` ke coordinator tanpa I/O. `NudgeSettingsStore.apply_to_coordinator()` kini menerima snapshot opsional dan mendelegasikan ke helper tersebut. |
-| `core/group.py` | `apply_nudge_settings(channel_id, settings=None, global_proactive_enabled=None)` kini menerima snapshot settings dan fallback ke `nudge_store`/`.env`. `start_proactive()` menghormati master switch global. `maybe_proactive()` menerapkan settings per-channel secara lokal (probability, scene event, pair, variant) dan runner inisiatif/pair mengecek gate channel sebelum mengirim. |
-| `ui/nudge_view.py` | `NudgeView` menerima `coordinator` dan `global_proactive_enabled` opsional. Semua aksi mutasi (toggle, select menu, advanced modal, Save, Reset to Default) menyimpan ke store lalu langsung memanggil runtime apply. |
-| `commands/nudge.py` | `!nudge` meneruskan `group` coordinator dan flag global ke `NudgeView`. |
-| `tests/test_nudge_integration.py` | Tes integrasi baru: Nudge off menghentikan proaktif, talkativeness mengubah probabilitas, scene event frequency mengubah chance, isolasi multi-channel, apply snapshot settings, master switch global pada `start_proactive`, GUI toggle/reset apply runtime, dan wiring command ke view. |
+| `core/scene.py` | Tambah `SceneCoordinator.remove_active(channel_id, char_id)` idempoten untuk lifecycle keluar dari daftar aktif tanpa menghapus metadata scene. `SceneState.as_dict()`, `SceneCoordinator.get()`, dan `format_scene_context()` parsial diverifikasi. |
+| `core/group.py` | `note_activity(channel, message, char_id=None)` mengabaikan command (`parse_command` bukan `None`), hanya mencatat `_last_activity`/`_last_user_message` untuk pesan RP genuine, dan opsional menandai karakter aktif. `_ready_bots(channel_id)` memfilter bot berdasarkan `scene.active_characters`; `_eligible_proactive_channel` dan `_pick_proactive_bot` memakai channel-aware readiness. `note_inactive_character` menandai karakter tidak aktif tanpa menghapus scene. |
+| `core/bot.py` | `on_message` memanggil `note_activity` dan `note_active_character` hanya setelah command diproses dan hanya bila `parse_command(message.content)` adalah `None`. |
+| `tests/test_scene_participation.py` | Tes baru: pesan RP mencatat aktivitas/active, command tidak; eligibility mengikuti daftar karakter aktif scene; lifecycle masuk/aktif/tidak aktif/keluar scene. |
 
-### Scope Check
+### Targeted Test
 
-- Hanya menyentuh file Task 1: `core/nudge_settings.py`, `core/group.py`,
-  `commands/nudge.py`, `ui/nudge_view.py`, dan tes baru
-  `tests/test_nudge_integration.py`.
-- Tidak ada perubahan pada Task 2–7, `bridge/`, atau file di luar scope.
-- Tidak ada commit dibuat. Working tree berisi perubahan di atas sebagai
-  modified/untracked files.
-- Empat dokumen perencanaan tetap aman dan tidak ditimpa.
+`python -m pytest tests/test_scene_participation.py -q` → **3 passed**.
 
-## Test Results (actual)
+## Task 3 — Shared Scene Context & Dialogue History
+
+### Changed Files
+
+| File | Change |
+|------|--------|
+| `core/group.py` | Riwayat dialog bersama per-channel (`_shared_dialogue`, `record_shared_dialogue`, `shared_dialogue_history`, `format_shared_dialogue_history`) dengan dedupe baris terakhir, batas ukuran, dan snapshot immutable. Riwayat ini terpisah dari metadata `SceneState`. `scene_context`, `push_scene_event`, `trigger_random_scene_event` sudah tersedia dan diverifikasi. |
+| `core/bot.py` | `kirim_dan_balas` dan `generate_initiative` membangun satu `scene_context` dari `self.group.scene_context(channel)` (guarded `getattr`) dan menaruhnya sebelum group-context. `generate_initiative` juga menyertakan `collect_context` (guarded). Blok `[RIWAYAT DIALOG BERSAMA]` disuntikkan ke kedua jalur; setelah balasan terkirim, baris dialog dicatat via `_record_shared_dialogue` (guarded). |
+| `tests/test_scene_context_integration.py` | Tes baru: jalur reaktif dan proaktif mendapat blok scene yang sama, konsistensi satu `SceneCoordinator` (termasuk format field parsial dan kosong), serta dialog karakter pertama tercatat dan tersedia bagi karakter kedua tanpa mencemari metadata scene. |
+
+### Targeted Test
+
+`python -m pytest tests/test_scene_context_integration.py -q` → **4 passed**.
+
+## Task 4 — Speaker Identity & Interaction Context
+
+### Changed Files
+
+| File | Change |
+|------|--------|
+| `core/config.py` | Tambah `CHARACTER_IDENTITY_CHECK = env_bool("CHARACTER_IDENTITY_CHECK", True)`. |
+| `core/bot.py` | Tambah `InteractionContext` frozen dataclass dan helper `_build_interaction_context(speaker_char, recipient_char, scene_context, shared_history, personal_context, channel=...)`. Context membawa tag `[SPEAKER: ...]` / `[RECIPIENT: ...]`, scene context, shared history immutable (`tuple`), personal context, dan guard identitas bila `CHARACTER_IDENTITY_CHECK` aktif. `resolve_placeholders()` memetakan `{{char}}` ke pembicara dan `{{user}}` ke penerima interaksi. Context dibangun per interaksi dan disuntikkan ke jalur reaktif, proaktif, dan pasangan. |
+| `core/group.py` | Diverifikasi tidak memiliki mutable global `current_pair`; semua interaksi pasangan membawa konteks eksplisit per pemanggilan. |
+| `tests/test_identity_consistency.py` | Tes baru: tag pembicara benar, tag penerima benar, perubahan partner tidak menyisakan tag partner lama (context frozen), isolasi context antar-channel A/B, `CHARACTER_IDENTITY_CHECK` dapat dimatikan, dan pipeline balasan pasangan nyata memakai POV sendiri serta shared history. |
+
+### Targeted Test
+
+`python -m pytest tests/test_identity_consistency.py -q` → **5 passed**.
+
+## Task 5 — Character-to-Character Conversation Pipeline
+
+### Audit & Decision
+
+`CharacterBot.kirim_dan_balas()` mengirim `prompt_text` sebagai pesan user ke
+bridge (`_kirim_dan_generate` → `_kirim_pesan_retry`), lalu memakai identitas user
+untuk balasan. Semantik itu tidak cocok untuk dialog karakter-ke-karakter karena
+dialog karakter lain akan tercatat sebagai pesan user dan konteks POV penerima
+bisa salah. Karena itu ditambahkan pipeline khusus `CharacterBot.generate_pair_reply()`
+yang generate langsung via `_generate_retry(extra_instruction=...)` tanpa mengirim
+pesan user palsu, memakai `InteractionContext` (speaker target, recipient source),
+scene context, shared dialogue history, identity guard, lalu mengirim balasan
+terformat ke Discord.
+
+`generate_initiative()` menerima parameter keyword opsional `recipient_char` agar
+pembuka percakapan pasangan memakai recipient karakter target, bukan user. Coordinator
+meneruskan parameter itu hanya bila signature bot mendukung (bot/fake lama tetap
+kompatibel). Untuk bot lama tanpa `generate_pair_reply`, coordinator tetap menyediakan
+fallback `kirim_dan_balas` (dipertahankan agar fake/tes lama tidak pecah); seluruh
+`CharacterBot` nyata memakai pipeline baru.
+
+`group_visited=frozenset({source.char_id})` diteruskan ke balasan target, dan coordinator
+mencatat pasangan pada `_pair_visited` per channel/ronde. Panggilan proaktif berikutnya
+saat task pasangan masih berjalan langsung ditolak sebelum menaikkan counter ronde;
+setelah counter ronde bertambah, pasangan yang sama boleh berbicara lagi.
+
+### Changed Files
+
+| File | Change |
+|------|--------|
+| `core/group.py` | `_run_pair_conversation` memakai `generate_pair_reply` bila tersedia, meneruskan `source_bot`, `source_text`, `scene_context`, `shared_history`, `group_depth=1`, `group_visited`; mencatat dialog sumber ke shared history sebelum target membalas; guard `source_id == target_id`; record `_pair_visited`. `_call_generate_initiative` meneruskan `recipient_char` hanya bila didukung. Fallback legacy dipertahankan untuk fake/klien lama. |
+| `core/bot.py` | Tambah `generate_pair_reply(...)`: generate tanpa pesan user palsu, memakai `InteractionContext` dan shared history, mengirim balasan terformat, mencatat dialog target ke shared history, dan tidak memicu rantai reaksi balik. `generate_initiative` menerima `recipient_char` opsional. `kirim_dan_balas` sudah menerima `group_depth` dan `group_visited` serta menyuntikkan identity/scene context. |
+| `core/config.py` | Diverifikasi `GROUP_PROACTIVE_ENABLED` (default `True`) dan `PROACTIVE_PAIR_EVERY` (default `3`) sudah diekspos via `env_bool`/`env_int`. |
+| `tests/test_group_pair.py` | Tes baru: satu percakapan pasangan deterministik per ronde proaktif, tidak pernah self-reply, `group_visited` + ronde mencegah repeat langsung, dan pipeline tidak memakai `kirim_dan_balas` sebagai target. |
+
+### Targeted Test
+
+`python -m pytest tests/test_group_pair.py -q` → **4 passed**.
+
+## Final Verification (Batch 1)
 
 | Command | Result |
 |---------|--------|
-| `python -m pytest tests/test_nudge_integration.py -q` | **9 passed** |
-| `python -m pytest tests/test_nudge_integration.py tests/test_nudge_settings.py tests/test_nudge_view.py tests/test_nudge_command.py tests/test_group.py tests/test_app.py tests/test_monitor.py tests/test_scene.py -q` | **94 passed, 1 warning** (warning pre-existing dari thread Tk di `tests/test_monitor.py`) |
-| `python -m pytest -q` | **365 passed, 1 warning** |
+| `python -m pytest -q` | **381 passed, 1 warning** (warning pre-existing thread Tk di `tests/test_monitor.py`) |
 | `cd bridge && python -m pytest tests -q` | **15 passed** |
-| `python -m py_compile core/nudge_settings.py core/group.py ui/nudge_view.py commands/nudge.py tests/test_nudge_integration.py` | **exit 0** |
-| `python -c "import core.group, core.app, core.nudge_settings, commands.nudge, ui.nudge_view; print('imports ok')"` | **imports ok** (tidak ada circular import) |
-| `python -m tools.scan_secrets .` | **exit 0**, tidak ada secret baru |
+| `python -m pytest tests/test_scene_participation.py -q` | **3 passed** |
+| `python -m pytest tests/test_scene_context_integration.py -q` | **4 passed** |
+| `python -m pytest tests/test_identity_consistency.py -q` | **5 passed** |
+| `python -m pytest tests/test_group_pair.py -q` | **4 passed** |
+| `python -m pytest tests/test_group_pair.py tests/test_identity_consistency.py tests/test_scene_context_integration.py tests/test_scene_participation.py tests/test_scene_integration.py tests/test_group.py tests/test_nudge_integration.py -q` | **51 passed** (integrasi Batch 1 + regresi user→character) |
+| `python -m py_compile core/bot.py core/group.py core/scene.py core/config.py tests/test_scene_participation.py tests/test_scene_context_integration.py tests/test_identity_consistency.py tests/test_group_pair.py` | **OK** |
+| `python -c "import core.bot, core.group, core.scene, core.config, core.app; print('imports ok')"` | **imports ok** |
+| `python -m tools.scan_secrets .` | **OK**, tidak ada secret baru |
 
-## Architecture Decisions (baru dari Task 1)
+Verifikasi integrasi antartask yang dicakup: user→character regression (suite penuh
+dan `test_group.py`/`test_bot_streaming.py`/`test_scene_integration.py`), isolasi
+lintas-channel dan lintas-scene (identity context per channel + scene coordinator
+per channel + eligibility active characters), serta pemahaman POV lintas karakter
+(shared dialogue history + speaker/recipient tags + `generate_pair_reply`).
 
-1. **Centralized snapshot apply helper**
-   - `apply_settings_to_coordinator(settings, coordinator)` di `core/nudge_settings.py`
-     menjadi satu-satunya tempat pemetaan `NudgeSettings` -> atribut runtime coordinator.
-   - Alasan: menghindari duplikasi logika antara store dan coordinator, memungkinkan
-     GUI menerapkan snapshot yang baru disimpan tanpa membaca ulang file.
-   - Status: IMPLEMENTED (uncommitted).
+## Architecture Decisions (Tasks 2–5)
 
-2. **`apply_nudge_settings` menerima snapshot immutable**
-   - Signature menjadi `apply_nudge_settings(channel_id, settings=None,
-     global_proactive_enabled=None)`.
-   - Alasan: GUI Save/toggle/reset dapat langsung menerapkan settings runtime tanpa
-     restart dan tanpa race dengan store.
-   - Status: IMPLEMENTED (uncommitted).
-
-3. **Runtime apply di semua aksi GUI Nudge**
-   - `NudgeView` memegang referensi opsional ke coordinator. Setiap aksi mutasi
-     memanggil `_apply_runtime()` setelah menyimpan ke store; Reset ke Default
-     menghapus override lalu menerapkan default `.env` ke runtime.
-   - Status: IMPLEMENTED (uncommitted).
-
-4. **Per-channel gating pada `maybe_proactive` dan runner**
-   - `_channel_proactive_enabled()` mengecek master switch global dan override
-     per-channel. `maybe_proactive()` memakai settings channel terpilih untuk
-     probability, scene event, pair conversation, dan pemilihan varian
-     (`allow_character_to_user`, `allow_solo_activity`).
-   - Status: IMPLEMENTED (uncommitted).
-
-5. **`start_proactive` menghormati master switch global**
-   - Bila `nudge_store` ada dan `GROUP_PROACTIVE_ENABLED=true`, loop tetap boleh
-     berjalan agar channel yang semula off dapat dinyalakan lewat GUI tanpa restart.
-     Gating per-channel tetap dilakukan di `maybe_proactive()`.
-   - Status: IMPLEMENTED (uncommitted).
+1. **Scene participation digabung dengan eligibility tanpa mengubah perilaku solo.**
+   Bila scene channel punya `active_characters`, hanya karakter terdaftar di daftar
+   itu yang eligible; bila belum ada daftar aktif, semua bot siap tetap eligible
+   (kompatibel dengan DM/single-character).
+2. **Shared dialogue history dipisah dari `SceneState`.**
+   `SceneState` tetap metadata adegan (lokasi/waktu/atmosfer/active/events);
+   dialog karakter disimpan di `_shared_dialogue` per channel dengan snapshot immutable
+   dan blok prompt `[RIWAYAT DIALOG BERSAMA]`.
+3. **Immutable `InteractionContext` per interaksi, tanpa `current_pair` global.**
+   Speaker/recipient/scene/history/personal context dibangun baru untuk tiap interaksi;
+   perubahan partner tidak menyisakan tag lama dan dua channel tidak berbagi objek.
+4. **Dedicated pair pipeline.**
+   `generate_pair_reply()` tidak memakai `kirim_dan_balas()` karena metode itu
+   berasumsi prompt adalah pesan user ke bridge. Fallback legacy hanya untuk fake/bot
+   lama yang belum punya pipeline baru.
+5. **Identity placeholder resolution per interaksi.**
+   `{{char}}` → speaker dan `{{user}}` → penerima interaksi (user pada jalur reaktif,
+   karakter target pada percakapan pasangan), bukan selalu user global.
+6. **Reaksi pasangan tidak memicu loop reaksi.**
+   Balasan target pada pipeline pasangan tidak memanggil `maybe_schedule_reactions`,
+   dan `group_visited` membawa id sumber untuk mencegah balasan langsung.
 
 ## Unresolved Risks / Notes
 
-- **Shared scalar fields masih dipakai sebagai last-applied view.** `apply_nudge_settings`
-  mengisi atribut coordinator (`proactive_enabled`, `scene_event_chance`, `pair_every`,
-  dll.) untuk channel yang sedang diproses. Alur `_eligible_proactive_channel` dan
-  `maybe_proactive` synchronously menerapkan ulang settings channel terpilih sebelum
-  memakainya, sehingga perilaku per-channel saat ini aman. Jika nanti ada kode lain
-  yang membaca atribut scalar tersebut di luar alur eligibility tanpa apply ulang,
-  perlu migrasi ke config per-channel.
-- **Loop proaktif tetap hidup saat semua channel off** (selama master switch global
-  true). Loop hanya tidur dan `maybe_proactive()` mengembalikan `None`; ini trade-off
-  agar channel dapat dinyalakan via GUI tanpa restart.
-- **`_apply_runtime` punya fallback `TypeError`** untuk kompatibilitas coordinator versi
-  lama. Fallback ini defensif; bila tidak diperlukan lagi, bisa dihapus agar bug
-  signature tidak tertutup.
-- **Branch:** saat implementasi, working branch adalah `feat/nudge-settings` yang
-  menunjuk commit yang sama dengan `main` (`b2f1bff`). Tidak ada branch switch atau
-  commit yang dilakukan sesuai instruksi review.
+### Task 1 review findings
+
+- **HIGH-1 `_allowed_variants` invite gating — FIXED (minimum, uncommitted).**
+  Varian hanya mencakup `invite`/`text` bila `allow_character_to_user` dan `solo`
+  bila `allow_solo_activity`; tidak ada fallback `("invite",)` saat semua toggle off.
+  `maybe_proactive` juga tidak meng-commit state bila tidak ada aksi valid.
+- **Per-channel settings masih memakai scalar fields bersama — OPEN.**
+  `apply_nudge_settings` tetap menulis `proactive_enabled`, `scene_event_chance`,
+  `pair_every`, idle/cooldown/max, dan `scene_events_enabled` ke atribut coordinator.
+  Alur `_eligible_proactive_channel`/`maybe_proactive` menerapkan ulang settings
+  channel terpilih sebelum dipakai, dan `_channel_proactive_enabled` membaca store
+  per channel untuk gate; tetapi kode lain yang membaca scalar di luar alur tersebut
+  bisa melihat nilai channel yang terakhir di-apply. Belum dimigrasikan ke config
+  per-channel karena di luar scope minimum Batch 1.
+- **In-flight proactive task gate hanya di entry — OPEN.**
+  `_run_initiative`/`_run_pair_conversation` mengecek `_channel_proactive_enabled`
+  saat task mulai; belum ada pengecekan ulang tepat sebelum pengiriman Discord di
+  dalam `CharacterBot` jika Nudge dimatikan saat generasi berlangsung.
+- **`NudgeView._apply_runtime` broad `TypeError` fallback — OPEN (tidak disentuh).**
+- **GUI permission checks (`NudgeView`/`NudgeAdvancedModal`) tidak konsisten — OPEN
+  (tidak disentuh).**
+- **`min_scene_event_interval` belum ditegakkan; error persistensi store diabaikan;
+  monitor GUI belum apply runtime; default env `NUDGE_*` belum dimuat — OPEN
+  (tidak disentuh Batch 1).**
+- **Shared scalar caveat untuk Task 4–5:** tidak ada `current_pair` global; interaction
+  context immutable, tetapi gate Nudge coordinator tetap memakai mekanisme Task 1 di atas.
+
+### Batasan lain
+
+- Fallback legacy `kirim_dan_balas` di `_run_pair_conversation` sengaja dipertahankan
+  untuk fake/klien lama; `CharacterBot` nyata selalu memakai `generate_pair_reply`.
+- `docs/roadmap.md`, `.env.example`, dan `README.md` belum diperbarui (menunggu Task 7).
 
 ## Documentation Status
 
-- `docs/superpowers/plans/2026-12-21-roleplay-engine-quality-improvement.md`: CREATED (tidak diubah)
-- `docs/development/PROJECT_CONTEXT.md`: CREATED (tidak diubah)
-- `docs/development/ARCHITECTURE_DECISIONS.md`: CREATED (tidak diubah)
-- `docs/development/IMPLEMENTATION_PROGRESS.md`: UPDATED (status Task 1 + hasil verifikasi)
-- `docs/roadmap.md`: Not yet updated (pending Task 7)
-- `.env.example`: Not yet updated (pending Task 7)
-- `README.md`: Not yet updated (pending Task 7)
+- `docs/superpowers/plans/2026-12-21-roleplay-engine-quality-improvement.md`: tidak diubah
+- `docs/development/PROJECT_CONTEXT.md`: tidak diubah
+- `docs/development/ARCHITECTURE_DECISIONS.md`: tidak diubah
+- `docs/development/IMPLEMENTATION_PROGRESS.md`: UPDATED (status Batch 1 Task 2–5 + verifikasi)
+- `docs/roadmap.md`, `.env.example`, `README.md`: belum diubah (pending Task 7)
 
 ## Next Step
 
-1. Review hasil implementasi Task 1 (uncommitted changes di file di atas).
-2. Setelah disetujui, commit Task 1.
-3. Lanjut ke Task 2 hanya setelah review/commit Task 1 selesai.
+Review diff Batch 1 (Task 2–5), putuskan commit, lalu lanjut ke Task 6–7 hanya
+setelah disetujui. Working tree saat ini belum di-commit dan tetap di branch
+`feat/nudge-settings` (HEAD `e2b97f2`).

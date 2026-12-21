@@ -241,6 +241,17 @@ class SceneCoordinator:
         self._save()
         return scene
 
+    def remove_active(self, channel_id: Any, char_id: str) -> SceneState:
+        """Keluarkan satu karakter dari daftar aktif scene (idempoten)."""
+        scene = self.get(channel_id)
+        char = _clean(char_id, MAX_SCENE_FIELD_LEN)
+        if char and char in scene.active_characters:
+            scene.active_characters = [
+                item for item in scene.active_characters if item != char
+            ]
+            self._save()
+        return scene
+
     def push_event(
         self, channel_id: Any, description: str, kind: str = "ambient"
     ) -> Optional[SceneEvent]:

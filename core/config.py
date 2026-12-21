@@ -91,6 +91,8 @@ SCENE_EVENTS_ENABLED = env_bool("SCENE_EVENTS_ENABLED", True)
 SCENE_EVENT_CHANCE = env_float("SCENE_EVENT_CHANCE", 0.35)
 # Tiap berapa putaran inisiatif dipakai untuk percakapan pasangan karakter.
 PROACTIVE_PAIR_EVERY = env_int("PROACTIVE_PAIR_EVERY", 3)
+# Cek/instruksikan batas identitas pembicara agar tidak menulis sebagai karakter lain.
+CHARACTER_IDENTITY_CHECK = env_bool("CHARACTER_IDENTITY_CHECK", True)
 
 # Pembersihan karakter/chat remote yatim di bridge saat bot utama startup.
 ORPHAN_CLEANUP_ENABLED = env_bool("ORPHAN_CLEANUP_ENABLED", True)
