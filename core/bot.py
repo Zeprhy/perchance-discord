@@ -1038,6 +1038,12 @@ class CharacterBot(discord.Client):
                     if callable(begin_generation):
                         token = begin_generation(chat_id)
                     try:
+                        logger.debug(
+                            "[GEN_IDENTITY] owner=%s speaker=%s chat_id=%s",
+                            self.card.get("name", getattr(self, "char_id", "karakter")),
+                            getattr(self, "char_id", "karakter"),
+                            chat_id,
+                        )
                         balasan = await self._kirim_dan_generate(
                             chat_id,
                             user_name,
@@ -1092,6 +1098,11 @@ class CharacterBot(discord.Client):
                     if sent is not None:
                         channel_id = getattr(message.channel, "id", 0)
                         self._last_reply_messages[channel_id] = sent
+                        logger.debug(
+                            "[SEND] bot=%s status=sent channel_id=%s",
+                            self.card.get("name", getattr(self, "char_id", "karakter")),
+                            getattr(message.channel, "id", None),
+                        )
                         self._record_shared_dialogue(message.channel, reply_text)
                         self._note_scene_participation(message.channel)
                         logger.info(
@@ -1336,6 +1347,14 @@ class CharacterBot(discord.Client):
                 "channel_id": getattr(message.channel, "id", None),
                 "message_id": getattr(message, "id", None),
             },
+        )
+
+        logger.debug(
+            "[MSG_RECEIVED] msg_id=%s receiving_bot=%s mentions=%s raw_mentions=%s",
+            str(getattr(message, "id", 0))[-4:],
+            self.card.get("name", getattr(self, "char_id", "karakter")),
+            [str(u.id)[-4:] for u in getattr(message, "mentions", [])],
+            [str(r)[-4:] for r in getattr(message, "raw_mentions", [])],
         )
 
         user_name, user_persona = load_user_persona(

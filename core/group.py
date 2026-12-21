@@ -39,6 +39,12 @@ from core.nudge_settings import (
 
 logger = logging.getLogger(__name__)
 
+
+def _redact_id(value: int) -> str:
+    """Redact a Discord user ID to last 4 digits for logging."""
+    return str(value)[-4:]
+
+
 MENTION_RE = re.compile(r"<@!?(\d+)>")
 MAX_SHARED_DIALOGUE = 20
 MAX_DIALOGUE_TEXT_LEN = 500
@@ -336,6 +342,12 @@ class RPGroupCoordinator:
 
     def get_bot(self, char_id: str) -> Any:
         """Ambil bot terdaftar berdasarkan char_id (None bila tidak ada)."""
+        found = char_id in self._bots
+        logger.debug(
+            "[REGISTRY] char_id=%s found=%s",
+            char_id,
+            "yes" if found else "not found",
+        )
         return self._bots.get(char_id)
 
     def other_name_for_user(self, user_id: int, source_bot: Any) -> str:
@@ -351,6 +363,12 @@ class RPGroupCoordinator:
     def bind_user(self, bot: Any) -> None:
         if bot.user is not None:
             self._user_to_char[int(bot.user.id)] = bot.char_id
+            logger.debug(
+                "[BIND_USER] bot=%s char_id=%s user_id=%s",
+                bot.card.get("name", bot.char_id),
+                bot.char_id,
+                _redact_id(bot.user.id),
+            )
 
     def note_activity(
         self, channel: Any, message: Any = None, char_id: Optional[str] = None
@@ -537,10 +555,24 @@ class RPGroupCoordinator:
                     and char_id not in bot_mentions
                 ):
                     bot_mentions.append(char_id)
+                logger.debug(
+                    "[MENTION_LOOKUP] mention_id=%s user_to_char=%s status=%s",
+                    str(mention_id)[-4:] if mention_id else "none",
+                    char_id or "none",
+                    "found" if char_id else "not found",
+                )
 
         if len(bot_mentions) == 1:
-            return bot_mentions[0]
+            char_id_result = bot_mentions[0]
+            logger.debug(
+                "[RESOLVER] priority=1 char_id=%s reason=none",
+                char_id_result,
+            )
+            return char_id_result
         if len(bot_mentions) > 1:
+            logger.debug(
+                "[RESOLVER] priority=none char_id=none reason=ambiguous",
+            )
             return None  # ambiguous
 
         # Priority 2: Reply-to pesan yang ditulis oleh CharacterBot
@@ -554,12 +586,21 @@ class RPGroupCoordinator:
                     if ref_author_id is not None:
                         char_id = self._user_to_char.get(int(ref_author_id))
                         if char_id and char_id in self._bots:
+                            logger.debug(
+                                "[RESOLVER] priority=2 char_id=%s reason=none",
+                                char_id,
+                            )
                             return char_id
 
         # Priority 3: DM channel (tidak ada guild) -> receiving_bot
         channel = getattr(message, "channel", None)
         if getattr(channel, "guild", None) is None:
-            return receiving_bot.char_id
+            char_id_result = receiving_bot.char_id
+            logger.debug(
+                "[RESOLVER] priority=3 char_id=%s reason=none",
+                char_id_result,
+            )
+            return char_id_result
 
         # Priority 4: Nama karakter atau char_id sebagai direct address di awal teks
         content = getattr(message, "content", "") or ""
@@ -579,11 +620,21 @@ class RPGroupCoordinator:
                         matched.append(char_id)
                         break
             if len(matched) == 1:
+                logger.debug(
+                    "[RESOLVER] priority=4 char_id=%s reason=none",
+                    matched[0],
+                )
                 return matched[0]
             if len(matched) > 1:
+                logger.debug(
+                    "[RESOLVER] priority=none char_id=none reason=ambiguous",
+                )
                 return None  # ambiguous
 
         # Priority 5: Tidak ada addressee yang jelas
+        logger.debug(
+            "[RESOLVER] priority=none char_id=none reason=no_addressee",
+        )
         return None
 
     async def claim_message(self, message_id: int) -> bool:
