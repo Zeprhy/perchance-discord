@@ -271,7 +271,8 @@ class RPGroupCoordinator:
             return ""
         lines = ["[RIWAYAT DIALOG BERSAMA]"]
         lines.extend(
-            f"- {entry['speaker']}: {entry['text'][:350]}" for entry in entries[-10:]
+            f"- {entry['speaker']} ({entry['char_id']}): {entry['text'][:350]}"
+            for entry in entries[-10:]
         )
         text = "\n".join(lines)
         return text[-1600:]

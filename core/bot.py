@@ -69,7 +69,7 @@ class InteractionContext:
     recipient_char_id: str = ""
     channel_id: Optional[int] = None
     scene_context: str = ""
-    shared_history: tuple[tuple[str, str], ...] = ()
+    shared_history: tuple[tuple[str, str, str], ...] = ()
     personal_context: str = ""
     identity_check: bool = True
 
@@ -90,7 +90,7 @@ class InteractionContext:
         return self.recipient
 
     @property
-    def shared_dialogue_history(self) -> tuple[tuple[str, str], ...]:
+    def shared_dialogue_history(self) -> tuple[tuple[str, str, str], ...]:
         return self.shared_history
 
     def resolve_placeholders(self, text: str) -> str:
@@ -105,13 +105,24 @@ class InteractionContext:
         if not self.shared_history:
             return ""
         lines = ["[RIWAYAT DIALOG BERSAMA]"]
-        for speaker, text in self.shared_history[-10:]:
+        for speaker, text, char_id in self.shared_history[-10:]:
             label = speaker or "Karakter"
+            if char_id:
+                label = f"{label} ({char_id})"
             lines.append(f"- {label}: {text[:350]}")
         return "\n".join(lines)
 
+    @property
     def identity_block(self) -> str:
-        lines = ["[IDENTITAS INTERAKSI]", self.speaker_tag, self.recipient_tag]
+        lines = [
+            "[IDENTITAS INTERAKSI]",
+            self.speaker_tag,
+            self.recipient_tag,
+        ]
+        if self.speaker_char_id:
+            lines.append(f"[SPEAKER_ID: {self.speaker_char_id}]")
+        if self.recipient_char_id:
+            lines.append(f"[RECIPIENT_ID: {self.recipient_char_id}]")
         if self.identity_check:
             lines.append(
                 f"Kamu adalah {self.speaker}. Penerima adalah {self.recipient}."
@@ -123,7 +134,7 @@ class InteractionContext:
         return "\n".join(lines)
 
     def prompt_block(self) -> str:
-        parts = [self.identity_block()]
+        parts = [self.identity_block]
         if self.personal_context.strip():
             parts.append(
                 "[KONTEKS PRIBADI KARAKTER]\n"
@@ -473,11 +484,13 @@ class CharacterBot(discord.Client):
         return name or fallback_name, str(getattr(value, "char_id", "") or fallback_id)
 
     @staticmethod
-    def _normalize_shared_history(shared_history: Any) -> tuple[tuple[str, str], ...]:
+    def _normalize_shared_history(
+        shared_history: Any,
+    ) -> tuple[tuple[str, str, str], ...]:
         if shared_history is None:
             return ()
         if isinstance(shared_history, str):
-            entries: list[tuple[str, str]] = []
+            entries: list[tuple[str, str, str]] = []
             for raw_line in shared_history.splitlines():
                 line = raw_line.strip()
                 if not line or line.startswith("["):
@@ -485,25 +498,45 @@ class CharacterBot(discord.Client):
                 if line.startswith("- "):
                     line = line[2:].strip()
                 if ":" in line:
-                    speaker, text = line.split(":", 1)
+                    speaker_part, text = line.split(":", 1)
+                    speaker = speaker_part.strip()
+                    char_id = ""
+                    # Format: "Nama (char_id): teks" — ekstrak char_id di dalam kurung.
+                    if "(" in speaker and speaker.endswith(")"):
+                        char_id = speaker[speaker.rindex("(") + 1 : -1].strip()
+                        speaker = speaker[: speaker.rindex("(")].strip()
                 else:
-                    speaker, text = "", line
+                    speaker, text, char_id = "", line, ""
                 if text.strip():
-                    entries.append((speaker.strip() or "Karakter", text.strip()[:500]))
+                    entries.append(
+                        (
+                            speaker.strip() or "Karakter",
+                            text.strip()[:500],
+                            char_id,
+                        )
+                    )
             return tuple(entries)
-        normalized: list[tuple[str, str]] = []
+        normalized: list[tuple[str, str, str]] = []
         for item in shared_history:
+            char_id = ""
             if isinstance(item, Mapping):
                 speaker = str(item.get("speaker") or "Karakter")
                 raw_text = str(item.get("text") or "")
+                char_id = str(item.get("char_id") or "")
             elif isinstance(item, (tuple, list)) and len(item) >= 2:
                 speaker = str(item[0] or "Karakter")
                 raw_text = str(item[1] or "")
+                if len(item) >= 3:
+                    char_id = str(item[2] or "")
             else:
                 speaker, raw_text = "Karakter", str(item or "")
             if raw_text.strip():
                 normalized.append(
-                    (speaker.strip() or "Karakter", raw_text.strip()[:500])
+                    (
+                        speaker.strip() or "Karakter",
+                        raw_text.strip()[:500],
+                        char_id.strip(),
+                    )
                 )
         return tuple(normalized)
 
@@ -620,7 +653,7 @@ class CharacterBot(discord.Client):
                         overlay or roleplay_context,
                         channel=channel,
                     )
-                    interaction_block = interaction_ctx.identity_block()
+                    interaction_block = interaction_ctx.identity_block
                 resolved_prompt = (
                     interaction_ctx.resolve_placeholders(prompt)
                     if interaction_ctx is not None
@@ -752,7 +785,7 @@ class CharacterBot(discord.Client):
                 extra_parts = [
                     part.strip()
                     for part in (
-                        context.identity_block(),
+                        context.identity_block,
                         roleplay_context,
                         continuity_warning,
                         context.scene_context,
@@ -972,7 +1005,7 @@ class CharacterBot(discord.Client):
                             character_overlay or roleplay_context,
                             channel=message.channel,
                         )
-                        interaction_block = interaction_ctx.identity_block()
+                        interaction_block = interaction_ctx.identity_block
                     resolved_prompt_text = (
                         interaction_ctx.resolve_placeholders(prompt_text)
                         if interaction_ctx is not None

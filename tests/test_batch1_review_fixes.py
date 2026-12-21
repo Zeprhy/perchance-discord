@@ -642,13 +642,13 @@ async def test_shared_dialogue_snapshot_is_immutable_and_formatter_still_works(
     assert second[0]["text"] == "Halo semua"
     assert (
         coordinator.format_shared_dialogue_history(channel)
-        == "[RIWAYAT DIALOG BERSAMA]\n- Seika: Halo semua"
+        == "[RIWAYAT DIALOG BERSAMA]\n- Seika (seika): Halo semua"
     )
 
     # Reactive/proactive/pair consumers can normalize the frozen entries.
     bot = _character_bot("yume", "Yumenoki", coordinator, 20)
     ctx = bot._build_interaction_context(bot, "Ayu", "", history, "")
-    assert ctx.shared_history == (("Seika", "Halo semua"),)
-    assert "- Seika: Halo semua" in ctx.prompt_block()
+    assert ctx.shared_history == (("Seika", "Halo semua", "seika"),)
+    assert "- Seika (seika): Halo semua" in ctx.prompt_block()
     assert "Halo semua" in bot._shared_dialogue_block(channel)
     await coordinator.close()

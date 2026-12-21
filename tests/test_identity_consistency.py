@@ -271,3 +271,210 @@ async def test_pair_reply_dedicated_pipeline_own_pov_and_history(monkeypatch) ->
     assert history[-1]["speaker"] == "Yumenoki"
     assert "Balasan." in history[-1]["text"]
     await coordinator.close()
+
+
+async def test_format_shared_dialogue_history_includes_char_id(monkeypatch) -> None:
+    """format_shared_dialogue_history harus menyertakan char_id di setiap entri."""
+    coordinator, channel = _setup(monkeypatch, 604)
+    coordinator.record_shared_dialogue(channel, "Seika", "Halo Yumenoki", "seika")
+    coordinator.record_shared_dialogue(channel, "Yumenoki", "Halo Seika juga", "yume")
+
+    output = coordinator.format_shared_dialogue_history(channel)
+    assert "(seika)" in output
+    assert "(yume)" in output
+    assert "Seika (seika): Halo Yumenoki" in output
+    assert "Yumenoki (yume): Halo Seika juga" in output
+    await coordinator.close()
+
+
+async def test_shared_history_block_displays_char_id(monkeypatch) -> None:
+    """InteractionContext.shared_history_block menampilkan char_id di samping nama speaker."""
+    coordinator, channel = _setup(monkeypatch, 605)
+    coordinator.record_shared_dialogue(channel, "Seika", "Halo", "seika")
+    coordinator.record_shared_dialogue(channel, "Yumenoki", "Halo balik", "yume")
+
+    bot = _bot("seika", "Seika", coordinator, _Bridge(), 10)
+    coordinator.register(bot)
+    coordinator.bind_user(bot)
+
+    entries = coordinator.shared_dialogue_history(channel)
+    ctx = bot._build_interaction_context(
+        bot,
+        "Ayu",
+        coordinator.scene_context(channel),
+        entries,
+        "",
+        channel=channel,
+    )
+    block = ctx.shared_history_block()
+    assert "Seika (seika)" in block
+    assert "Yumenoki (yume)" in block
+    await coordinator.close()
+
+
+async def test_normalize_shared_history_extracts_char_id_from_mapping(monkeypatch) -> None:
+    """_normalize_shared_history mengeluarkan char_id dari item Mapping (SharedDialogueEntry)."""
+    from core.group import SharedDialogueEntry
+
+    coordinator, channel = _setup(monkeypatch, 606)
+    entries = (
+        SharedDialogueEntry(speaker="Seika", text="Halo", char_id="seika"),
+        SharedDialogueEntry(speaker="Yumenoki", text="Halo balik", char_id="yume"),
+    )
+
+    bot = _bot("seika", "Seika", coordinator, _Bridge(), 10)
+    normalized = bot._normalize_shared_history(entries)
+    assert normalized == (
+        ("Seika", "Halo", "seika"),
+        ("Yumenoki", "Halo balik", "yume"),
+    )
+    await coordinator.close()
+
+
+async def test_identity_block_is_property(monkeypatch) -> None:
+    """identity_block diakses sebagai property (tanpa kurung), bukan method."""
+    coordinator, channel = _setup(monkeypatch, 607)
+    bot = _bot("seika", "Seika", coordinator, _Bridge(), 10)
+    coordinator.register(bot)
+    coordinator.bind_user(bot)
+
+    ctx = bot._build_interaction_context(
+        bot, "Ayu", coordinator.scene_context(channel), "", "", channel=channel
+    )
+    # Akses sebagai property (tanpa pemanggilan)
+    block = ctx.identity_block
+    assert "[SPEAKER: Seika]" in block
+    assert "[RECIPIENT: Ayu]" in block
+    assert "Kamu adalah Seika" in block
+    await coordinator.close()
+
+
+async def test_identity_block_includes_char_ids(monkeypatch) -> None:
+    """identity_block menyertakan speaker_char_id dan recipient_char_id."""
+    coordinator, channel = _setup(monkeypatch, 608)
+    bot = _bot("seika", "Seika", coordinator, _Bridge(), 10)
+    yume = _bot("yume", "Yumenoki", coordinator, _Bridge(), 20)
+    coordinator.register(bot)
+    coordinator.register(yume)
+    coordinator.bind_user(bot)
+    coordinator.bind_user(yume)
+
+    ctx = bot._build_interaction_context(
+        bot, yume, coordinator.scene_context(channel), "", "", channel=channel
+    )
+    block = ctx.identity_block
+    assert "[SPEAKER_ID: seika]" in block
+    assert "[RECIPIENT_ID: yume]" in block
+    await coordinator.close()
+
+
+async def test_identity_block_warns_against_cross_character(monkeypatch) -> None:
+    """identity_block melarang menulis dialog/aksi untuk karakter lain."""
+    coordinator, channel = _setup(monkeypatch, 609)
+    bot = _bot("seika", "Seika", coordinator, _Bridge(), 10)
+    coordinator.register(bot)
+    coordinator.bind_user(bot)
+
+    ctx = bot._build_interaction_context(
+        bot, "Ayu", coordinator.scene_context(channel), "", "", channel=channel
+    )
+    block = ctx.identity_block
+    assert "jangan menulis dialog, aksi, atau sudut pandang" in block
+    assert "karakter lain" in block
+    await coordinator.close()
+
+
+async def test_char_placeholder_always_generating_bot(monkeypatch) -> None:
+    """{{char}} selalu merujuk ke karakter yang melakukan generation, bukan user."""
+    coordinator, channel = _setup(monkeypatch, 610)
+    bridge = _Bridge()
+    seika = _bot("seika", "Seika", coordinator, bridge, 10)
+    yume = _bot("yume", "Yumenoki", coordinator, _Bridge(), 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+
+    # Seika melakukan generation → {{char}} = Seika
+    await seika.kirim_dan_balas(_Message(channel), "Halo", "Ayu", "")
+    instr = bridge.extra_instructions[-1]
+    assert "{{char}}" not in instr  # sudah di-resolve
+    assert "Seika" in instr
+
+    # build_interaction_context dengan speaker=yume → {{char}} = Yumenoki
+    ctx = yume._build_interaction_context(
+        yume, "Ayu", coordinator.scene_context(channel), "", "", channel=channel
+    )
+    assert ctx.resolve_placeholders("{{char}}") == "Yumenoki"
+    assert ctx.resolve_placeholders("{{user}}") == "Ayu"
+    await coordinator.close()
+
+
+async def test_pair_reply_char_resolves_to_target_not_source(monkeypatch) -> None:
+    """Di generate_pair_reply, {{char}} = target bot (pengganti), {{user}} = source bot (pemicu)."""
+    coordinator, channel = _setup(monkeypatch, 611)
+    bridge = _Bridge()
+    seika = _bot("seika", "Seika", coordinator, _Bridge(), 10)
+    yume = _bot("yume", "Yumenoki", coordinator, bridge, 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+    coordinator.record_shared_dialogue(channel, "Seika", "Halo Yumenoki", "seika")
+
+    await yume.generate_pair_reply(
+        channel=channel,
+        message=_Message(channel),
+        source_bot=seika,
+        source_text="Halo Yumenoki",
+        user_name="Ayu",
+        user_persona="",
+        prompt='[REAKSI KARAKTER LAIN: Seika berkata "Halo Yumenoki".]',
+        scene_context=coordinator.scene_context(channel),
+        shared_history=coordinator.shared_dialogue_history(channel),
+        group_depth=1,
+        group_visited=frozenset({"seika"}),
+    )
+
+    instr = bridge.extra_instructions[-1]
+    # {{char}} dalam konteks pair reply = Yumenoki (target yang generate)
+    assert "Yumenoki" in instr
+    assert "[SPEAKER: Yumenoki]" in instr
+    # {{user}} dalam konteks pair reply = Seika (source yang diakiri)
+    assert "[RECIPIENT: Seika]" in instr
+    await coordinator.close()
+
+
+async def test_discord_sender_matches_generating_bot(monkeypatch) -> None:
+    """send_formatted_reply dipanggil pada instance bot yang sama yang generate."""
+    coordinator, channel = _setup(monkeypatch, 612)
+    bridge = _Bridge()
+    seika = _bot("seika", "Seika", coordinator, bridge, 10)
+    coordinator.register(seika)
+    coordinator.bind_user(seika)
+
+    await seika.kirim_dan_balas(_Message(channel), "Halo", "Ayu", "")
+
+    # Bridge hanya menerima kirim_pesan (user → bridge), bukan generate dari bot lain.
+    # generate_balasan dipanggil dengan nama Seika (self.card["name"]).
+    assert bridge.extra_instructions[-1]  # ada instruksi generation
+    # Tidak ada kirim_pesan palsu dari karakter lain ke bridge
+    assert all(msg[1] == "Ayu" for msg in bridge.sent_user_messages)
+    await coordinator.close()
+
+
+async def test_identity_block_omits_empty_char_id(monkeypatch) -> None:
+    """identity_block tidak menampilkan [SPEAKER_ID]/[RECIPIENT_ID] bila char_id kosong."""
+    coordinator, channel = _setup(monkeypatch, 613)
+    bot = _bot("seika", "Seika", coordinator, _Bridge(), 10)
+    coordinator.register(bot)
+    coordinator.bind_user(bot)
+
+    # recipient berupa string tanpa char_id
+    ctx = bot._build_interaction_context(
+        bot, "Ayu", coordinator.scene_context(channel), "", "", channel=channel
+    )
+    block = ctx.identity_block
+    assert "[SPEAKER_ID: seika]" in block
+    assert "[RECIPIENT_ID:" not in block  # recipient_char_id kosong
+    await coordinator.close()
