@@ -178,6 +178,97 @@ async def test_maybe_schedule_reactions_mention_discord_dan_skip_visited():
     await coordinator.close()
 
 
+async def test_maybe_schedule_reactions_tidak_mengirim_ke_pengirim_sendiri(
+    monkeypatch,
+):
+    """Karangan sumber tidak pernah dijadikan target balasannya sendiri,
+    meski nama sumber disebut dalam teks."""
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    coordinator = RPGroupCoordinator(enabled=True, cooldown=0, max_depth=2)
+    seika = FakeBot("seika", "Seika", 10)
+    yume = FakeBot("yume", "Yumenoki", 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+    channel = FakeChannel([])
+    source_message = SimpleNamespace(id=100)
+
+    scheduled = coordinator.maybe_schedule_reactions(
+        seika, channel, source_message, "Hai Seika, kabar Yumenoki?"
+    )
+    char_ids = [t.char_id for t in scheduled]
+    assert "seika" not in char_ids, f"sumber tidak boleh jadi target sendiri: {char_ids}"
+    assert char_ids == ["yume"], f"expected only Yumenoki, got {char_ids}"
+    await asyncio.sleep(0)
+    assert len(seika.received) == 0  # sumber tidak membalas diri sendiri
+    assert len(yume.received) == 1
+    await coordinator.close()
+
+
+async def test_maybe_schedule_reactions_visited_mencegah_rantai_balik(
+    monkeypatch,
+):
+    """Karakter yang sudah ada dalam visited tidak ditargetkan ulang,
+    mencegah rantai balasan A <-> B tak berujung."""
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    coordinator = RPGroupCoordinator(enabled=True, cooldown=0, max_depth=2)
+    seika = FakeBot("seika", "Seika", 10)
+    yume = FakeBot("yume", "Yumenoki", 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+    channel = FakeChannel([])
+    source_message = SimpleNamespace(id=100)
+
+    # A (seika) membalas menyebut B (yume).
+    scheduled = coordinator.maybe_schedule_reactions(
+        seika, channel, source_message, "Hai Yumenoki"
+    )
+    assert [t.char_id for t in scheduled] == ["yume"]
+    await asyncio.sleep(0)
+    assert len(yume.received) == 1
+
+    # B (yume) membalas menyebut A (seika), tetapi A sudah dalam visited.
+    scheduled_kembali = coordinator.maybe_schedule_reactions(
+        yume,
+        channel,
+        source_message,
+        "Hai Seika",
+        visited=frozenset({"seika", "yume"}),
+    )
+    assert scheduled_kembali == []
+    await asyncio.sleep(0)
+    assert len(seika.received) == 0  # A tidak ditargetkan ulang
+    await coordinator.close()
+
+
+async def test_maybe_schedule_reactions_target_di_cooldown_dilewati(monkeypatch):
+    """Target yang baru saja merespons tidak dijadwalkan ulang dalam cooldown."""
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    coordinator = RPGroupCoordinator(enabled=True, cooldown=100, max_depth=2)
+    seika = FakeBot("seika", "Seika", 10)
+    yume = FakeBot("yume", "Yumenoki", 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+    channel = FakeChannel([])
+    source_message = SimpleNamespace(id=100)
+
+    first = coordinator.maybe_schedule_reactions(
+        seika, channel, source_message, "Hai Yumenoki"
+    )
+    assert [t.char_id for t in first] == ["yume"]
+    # Sekali lagi segera (masih dalam cooldown 100 detik) -> dilewati.
+    second = coordinator.maybe_schedule_reactions(
+        seika, channel, source_message, "Hai lagi Yumenoki"
+    )
+    assert second == []
+    await coordinator.close()
+
+
 def _proactive_setup(monkeypatch, **kwargs):
     monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
     now = [1000.0]
