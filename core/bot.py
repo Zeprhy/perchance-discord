@@ -5,6 +5,7 @@ import inspect
 import logging
 import re
 import time
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -45,7 +46,11 @@ from core.runtime_settings import (
 from core.session import CharacterSession
 from core.triggers import TriggerRegistry
 from core.vn_choices import VN_INSTRUCTION, parse_vn_choices
-from ui.formatter import embed_color_for_session, send_formatted_reply
+from ui.formatter import (
+    build_formatted_payloads,
+    embed_color_for_session,
+    send_formatted_reply,
+)
 from ui.views import RPResponseView
 
 logger = logging.getLogger(__name__)
@@ -408,9 +413,25 @@ class CharacterBot(discord.Client):
             return ""
         lines = ["[RIWAYAT DIALOG BERSAMA]"]
         for entry in entries:
-            if isinstance(entry, dict):
+            if isinstance(entry, Mapping):
                 lines.append(f"- {entry.get('speaker', 'Karakter')}: {entry.get('text', '')}")
         return "\n".join(lines)
+
+    def _note_scene_participation(self, channel: Any) -> None:
+        """Tandai karakter ini aktif di scene setelah aksi berhasil terkirim."""
+        group = getattr(self, "group", None)
+        if group is None or channel is None:
+            return
+        noter = getattr(group, "note_active_character", None)
+        if not callable(noter):
+            return
+        char_id = getattr(self, "char_id", "")
+        if not char_id:
+            return
+        try:
+            noter(channel, char_id)
+        except Exception:
+            pass
 
     def _record_shared_dialogue(self, channel: Any, text: str) -> None:
         """Catat dialog yang dihasilkan karakter ke riwayat bersama coordinator."""
@@ -472,16 +493,18 @@ class CharacterBot(discord.Client):
             return tuple(entries)
         normalized: list[tuple[str, str]] = []
         for item in shared_history:
-            if isinstance(item, dict):
+            if isinstance(item, Mapping):
                 speaker = str(item.get("speaker") or "Karakter")
-                text = str(item.get("text") or "")
+                raw_text = str(item.get("text") or "")
             elif isinstance(item, (tuple, list)) and len(item) >= 2:
                 speaker = str(item[0] or "Karakter")
-                text = str(item[1] or "")
+                raw_text = str(item[1] or "")
             else:
-                speaker, text = "Karakter", str(item or "")
-            if text.strip():
-                normalized.append((speaker.strip() or "Karakter", text.strip()[:500]))
+                speaker, raw_text = "Karakter", str(item or "")
+            if raw_text.strip():
+                normalized.append(
+                    (speaker.strip() or "Karakter", raw_text.strip()[:500])
+                )
         return tuple(normalized)
 
     def _supports_interaction_context(self) -> bool:
@@ -647,6 +670,7 @@ class CharacterBot(discord.Client):
                 channel_id = getattr(channel, "id", 0)
                 self._last_reply_messages[channel_id] = sent
                 self._record_shared_dialogue(channel, reply_text)
+                self._note_scene_participation(channel)
                 await self._set_active_reply_view(channel_id, sent, reply_view)
                 return reply_text
             except (httpx.HTTPStatusError, BridgeGenerationError) as exc:
@@ -678,6 +702,7 @@ class CharacterBot(discord.Client):
         shared_history: Any = None,
         group_depth: int = 1,
         group_visited: Optional[frozenset[str]] = None,
+        fallback_message: Any = None,
     ) -> Optional[str]:
         """Tanggapi dialog karakter lain lewat pipeline pasangan khusus.
 
@@ -752,12 +777,67 @@ class CharacterBot(discord.Client):
                     reply_text, vn_choices = parse_vn_choices(balasan)
                 reply_view = RPResponseView(self, choices=vn_choices, invoker_id=None)
                 embed_color = embed_color_for_session(getattr(self, "session", None))
-                sent = await send_formatted_reply(
-                    message,
-                    reply_text,
-                    view=reply_view,
-                    embed_color=embed_color,
-                )
+                sent = None
+                try:
+                    sent = await send_formatted_reply(
+                        message,
+                        reply_text,
+                        view=reply_view,
+                        embed_color=embed_color,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "[PAIR %s] Gagal membalas pesan referensi: %s",
+                        self.card.get("name", "?"),
+                        exc,
+                    )
+                if (
+                    sent is None
+                    and fallback_message is not None
+                    and fallback_message is not message
+                ):
+                    try:
+                        sent = await send_formatted_reply(
+                            fallback_message,
+                            reply_text,
+                            view=reply_view,
+                            embed_color=embed_color,
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "[PAIR %s] Gagal membalas pesan fallback: %s",
+                            self.card.get("name", "?"),
+                            exc,
+                        )
+                if sent is None:
+                    sender = getattr(channel, "send", None)
+                    if callable(sender):
+                        try:
+                            payloads = build_formatted_payloads(
+                                reply_text, embed_color=embed_color
+                            )
+                            for index, payload in enumerate(payloads):
+                                send_kwargs: dict[str, Any] = {}
+                                if (
+                                    reply_view is not None
+                                    and index == len(payloads) - 1
+                                ):
+                                    send_kwargs["view"] = reply_view
+                                if "embed" in payload:
+                                    sent = await sender(
+                                        embed=payload["embed"], **send_kwargs
+                                    )
+                                else:
+                                    sent = await sender(
+                                        payload["content"], **send_kwargs
+                                    )
+                        except Exception as exc:
+                            logger.warning(
+                                "[PAIR %s] Fallback kirim ke channel gagal: %s",
+                                self.card.get("name", "?"),
+                                exc,
+                            )
+                            sent = None
                 if sent is None:
                     return None
                 if hasattr(reply_view, "attach_message"):
@@ -765,6 +845,7 @@ class CharacterBot(discord.Client):
                 channel_id = getattr(channel, "id", 0)
                 self._last_reply_messages[channel_id] = sent
                 self._record_shared_dialogue(channel, reply_text)
+                self._note_scene_participation(channel)
                 await self._set_active_reply_view(channel_id, sent, reply_view)
                 return reply_text
             except (httpx.HTTPStatusError, BridgeGenerationError) as exc:
@@ -979,6 +1060,7 @@ class CharacterBot(discord.Client):
                         channel_id = getattr(message.channel, "id", 0)
                         self._last_reply_messages[channel_id] = sent
                         self._record_shared_dialogue(message.channel, reply_text)
+                        self._note_scene_participation(message.channel)
                         logger.info(
                             "[REPLY %s] Balasan terkirim",
                             self.card.get(
@@ -1252,15 +1334,13 @@ class CharacterBot(discord.Client):
             if handled:
                 return
 
-        # Hanya pesan RP genuine (bukan command) yang dicatat sebagai aktivitas
-        # dan menandai karakter aktif di scene channel.
+        # Hanya pesan RP genuine (bukan command) yang menggeser aktivitas
+        # channel. Partisipasi karakter baru dicatat setelah balasan/aksi
+        # benar-benar berhasil dikirim, bukan saat event Discord diterima.
         if parsed is None and self.group is not None:
             note_activity = getattr(self.group, "note_activity", None)
             if callable(note_activity):
                 note_activity(message.channel, message)
-            note_active = getattr(self.group, "note_active_character", None)
-            if callable(note_active):
-                note_active(message.channel, getattr(self, "char_id", ""))
 
         if not is_targeted or not teks_user:
             return
@@ -1268,6 +1348,8 @@ class CharacterBot(discord.Client):
         other_names = self._other_character_names(teks_user, message)
         await self._catat_turn_rpg(other_names)
 
-        await self.kirim_dan_balas(
+        reply = await self.kirim_dan_balas(
             message, teks_user, user_name, user_persona, format_rp=True
         )
+        if reply is not None:
+            self._note_scene_participation(message.channel)

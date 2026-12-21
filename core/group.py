@@ -6,6 +6,8 @@ import logging
 import random
 import re
 import time
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from typing import Any, Optional
 
 import discord
@@ -73,6 +75,37 @@ PROACTIVE_PAIR_PROMPT = (
 )
 
 PROACTIVE_VARIANTS = ("invite", "text", "solo")
+
+
+@dataclass(frozen=True)
+class SharedDialogueEntry(Mapping[str, str]):
+    """Satu baris dialog bersama yang immutable (aman dibagikan lintas task)."""
+
+    speaker: str
+    text: str
+    char_id: str = ""
+
+    def __getitem__(self, key: str) -> str:
+        if key == "speaker":
+            return self.speaker
+        if key == "text":
+            return self.text
+        if key == "char_id":
+            return self.char_id
+        raise KeyError(key)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(("speaker", "text", "char_id"))
+
+    def __len__(self) -> int:
+        return 3
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "speaker": self.speaker,
+            "text": self.text,
+            "char_id": self.char_id,
+        }
 
 
 class RPGroupCoordinator:
@@ -148,7 +181,7 @@ class RPGroupCoordinator:
         self._last_proactive: dict[int, float] = {}
         self._proactive_history: dict[int, list[float]] = {}
         self._last_user_message: dict[int, Any] = {}
-        self._shared_dialogue: dict[Any, list[dict[str, str]]] = {}
+        self._shared_dialogue: dict[Any, list[SharedDialogueEntry]] = {}
         self._pair_visited: dict[Any, dict[frozenset[str], int]] = {}
         self._proactive_cursor = 0
         self._proactive_task: Optional[asyncio.Task[Any]] = None
@@ -199,7 +232,7 @@ class RPGroupCoordinator:
 
     def record_shared_dialogue(
         self, channel: Any, speaker: str, text: str, char_id: str = ""
-    ) -> Optional[dict[str, str]]:
+    ) -> Optional[SharedDialogueEntry]:
         """Catat satu baris dialog karakter di riwayat bersama per channel."""
         if channel is None:
             return None
@@ -207,30 +240,26 @@ class RPGroupCoordinator:
         clean_speaker = " ".join(str(speaker or "").split()) or "Karakter"
         if not clean_text:
             return None
-        entry = {
-            "speaker": clean_speaker,
-            "text": clean_text,
-            "char_id": str(char_id or ""),
-        }
+        entry = SharedDialogueEntry(
+            speaker=clean_speaker,
+            text=clean_text,
+            char_id=str(char_id or ""),
+        )
         key = self._history_key(channel)
         entries = self._shared_dialogue.setdefault(key, [])
-        if entries:
-            last = entries[-1]
-            if (
-                last.get("speaker") == clean_speaker
-                and last.get("text") == clean_text
-                and last.get("char_id") == str(char_id or "")
-            ):
-                return dict(last)
+        if entries and entries[-1] == entry:
+            return entries[-1]
         entries.append(entry)
         if len(entries) > MAX_SHARED_DIALOGUE:
             del entries[: -MAX_SHARED_DIALOGUE]
-        return dict(entry)
+        return entry
 
-    def shared_dialogue_history(self, channel: Any) -> tuple[dict[str, str], ...]:
+    def shared_dialogue_history(
+        self, channel: Any
+    ) -> tuple[SharedDialogueEntry, ...]:
         """Snapshot immutable riwayat dialog bersama untuk channel."""
         entries = self._shared_dialogue.get(self._history_key(channel), ())
-        return tuple(dict(entry) for entry in entries)
+        return tuple(entries)
 
     def format_shared_dialogue_history(self, channel: Any) -> str:
         """Blok prompt [RIWAYAT DIALOG BERSAMA]; kosong bila belum ada dialog."""
@@ -549,18 +578,28 @@ class RPGroupCoordinator:
         if use_pair:
             scene_active = self._scene_active_bots(channel_id, ready)
             if len(scene_active) >= 2:
-                pair_source = scene_active[0]
-                pair_target = scene_active[1]
+                candidates = scene_active[1:]
             else:
-                others = [bot for bot in ready if bot is not pair_source]
-                pair_target = others[0] if others else None
-            if pair_target is None:
+                pair_source = target
+                candidates = [bot for bot in ready if bot is not pair_source]
+            if not candidates:
                 use_pair = False
-            elif use_pair:
-                pair_key = frozenset({pair_source.char_id, pair_target.char_id})
-                last_round = self._pair_visited.get(channel_id, {}).get(pair_key)
-                if last_round is not None and last_round >= next_round:
-                    use_pair = False
+            else:
+                visited = self._pair_visited.get(self._history_key(channel_id), {})
+
+                def _recently_visited(candidate: Any) -> bool:
+                    pair_key = frozenset(
+                        {pair_source.char_id, candidate.char_id}
+                    )
+                    last_round = visited.get(pair_key)
+                    # Guard repetisi: pasangan yang baru dipakai pada ronde
+                    # sebelumnya dilewati selama ada kandidat lain. Bila tidak
+                    # ada alternatif (mis. hanya 2 karakter), pasangan yang
+                    # sama tetap boleh bicara lagi setelah ronde bergerak.
+                    return last_round is not None and last_round >= next_round - 1
+
+                allowed = [bot for bot in candidates if not _recently_visited(bot)]
+                pair_target = allowed[0] if allowed else candidates[0]
 
         variants = () if use_pair else self._allowed_variants(settings)
         if not use_pair and not variants:
@@ -704,6 +743,9 @@ class RPGroupCoordinator:
             )
             if not reply:
                 return
+            # Karakter sumber baru benar-benar berpartisipasi setelah dialognya
+            # dihasilkan; registrasi aktif tidak lagi dilakukan di on_message.
+            self.note_active_character(channel, source_id)
             self.record_shared_dialogue(channel, source_name, str(reply), source_id)
             shared_history = self.shared_dialogue_history(channel)
             sent = None
@@ -722,19 +764,34 @@ class RPGroupCoordinator:
             group_visited = frozenset({source_id})
             responder = getattr(target, "generate_pair_reply", None)
             if callable(responder):
-                await responder(
-                    channel=channel,
-                    message=message,
-                    source_bot=source,
-                    source_text=str(reply),
-                    user_name=user_name,
-                    user_persona=user_persona,
-                    prompt=reaction_prompt,
-                    scene_context=scene_ctx,
-                    shared_history=shared_history,
-                    group_depth=1,
-                    group_visited=group_visited,
+                pair_kwargs: dict[str, Any] = {
+                    "channel": channel,
+                    # Referensi reply Discord harus menunjuk pesan karakter
+                    # sumber (bukan pesan user) agar balasan target tersambung.
+                    "message": sent,
+                    "source_bot": source,
+                    "source_text": str(reply),
+                    "user_name": user_name,
+                    "user_persona": user_persona,
+                    "prompt": reaction_prompt,
+                    "scene_context": scene_ctx,
+                    "shared_history": shared_history,
+                    "group_depth": 1,
+                    "group_visited": group_visited,
+                }
+                try:
+                    parameters = inspect.signature(responder).parameters
+                except (TypeError, ValueError):
+                    parameters = {}
+                accepts_fallback = "fallback_message" in parameters or any(
+                    parameter.kind == inspect.Parameter.VAR_KEYWORD
+                    for parameter in parameters.values()
                 )
+                if accepts_fallback:
+                    pair_kwargs["fallback_message"] = message
+                target_reply = await responder(**pair_kwargs)
+                if target_reply:
+                    self.note_active_character(channel, target_id)
             else:
                 # Fallback kompatibilitas untuk bot/fake lama tanpa pipeline baru.
                 await target.kirim_dan_balas(
