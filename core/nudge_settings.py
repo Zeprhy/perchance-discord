@@ -104,6 +104,31 @@ class NudgeSettings:
         )
 
 
+def apply_settings_to_coordinator(
+    settings: NudgeSettings,
+    coordinator: Any,
+    *,
+    pair_every: int = PROACTIVE_PAIR_EVERY,
+) -> None:
+    """Terapkan snapshot NudgeSettings ke atribut runtime RPGroupCoordinator.
+
+    Fungsi ini tidak melakukan I/O dan tidak memulai loop; pemanggil yang
+    bertanggung jawab memastikan coordinator berada pada channel yang tepat.
+    """
+    coordinator.proactive_enabled = bool(settings.enabled)
+    coordinator.scene_event_chance = SCENE_EVENT_FREQUENCY_CHANCE.get(
+        settings.scene_event_frequency,
+        SCENE_EVENT_FREQUENCY_CHANCE["occasional"],
+    )
+    coordinator.pair_every = (
+        pair_every if settings.allow_character_to_character else None
+    )
+    coordinator.proactive_idle_seconds = float(settings.idle_seconds)
+    coordinator.proactive_cooldown = float(settings.cooldown)
+    coordinator.proactive_max_per_hour = int(settings.max_per_hour)
+    coordinator.scene_events_enabled = bool(settings.allow_random_scene_events)
+
+
 class NudgeSettingsStore:
     """Penyimpanan pengaturan Nudge per-channel via StateStore (JSON atomic)."""
 
@@ -213,16 +238,11 @@ class NudgeSettingsStore:
         )
 
     def apply_to_coordinator(
-        self, channel_id: Any, coordinator: Any
+        self,
+        channel_id: Any,
+        coordinator: Any,
+        settings: Optional[NudgeSettings] = None,
     ) -> None:
         """Terapkan pengaturan Nudge ke instance RPGroupCoordinator (tanpa loop baru)."""
-        settings = self.get(channel_id)
-        coordinator.proactive_enabled = bool(settings.enabled)
-        coordinator.scene_event_chance = self.scene_event_chance(channel_id)
-        coordinator.pair_every = (
-            PROACTIVE_PAIR_EVERY if settings.allow_character_to_character else None
-        )
-        coordinator.proactive_idle_seconds = float(settings.idle_seconds)
-        coordinator.proactive_cooldown = float(settings.cooldown)
-        coordinator.proactive_max_per_hour = int(settings.max_per_hour)
-        coordinator.scene_events_enabled = bool(settings.allow_random_scene_events)
+        resolved = settings if settings is not None else self.get(channel_id)
+        apply_settings_to_coordinator(resolved, coordinator)

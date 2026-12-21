@@ -27,7 +27,11 @@ from core.config import (
 )
 from core.prompts import load_user_persona
 from core.scene import SceneCoordinator, SceneEvent, SceneState, format_scene_context
-from core.nudge_settings import NudgeSettingsStore
+from core.nudge_settings import (
+    NudgeSettings,
+    NudgeSettingsStore,
+    apply_settings_to_coordinator,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -184,16 +188,31 @@ class RPGroupCoordinator:
         self.scene.add_active(self._channel_id(channel), char_id)
 
     def apply_nudge_settings(
-        self, channel_id: Any, global_proactive_enabled: Optional[bool] = None
+        self,
+        channel_id: Any,
+        settings: Optional[NudgeSettings] = None,
+        global_proactive_enabled: Optional[bool] = None,
     ) -> None:
         """Terapkan pengaturan Nudge per-channel ke coordinator (tanpa loop baru).
+
+        ``settings`` boleh berupa snapshot (mis. hasil GUI yang baru disimpan)
+        sehingga perubahan langsung berlaku tanpa menunggu store dibaca ulang.
+        Bila tidak diberikan, override per-channel dibaca dari ``nudge_store``
+        dan fallback ke default .env.
 
         Global .env (GROUP_PROACTIVE_ENABLED=false) adalah master switch:
         memaksa proactive_enabled = False meskipun per-channel GUI on.
         """
-        if self.nudge_store is None:
+        if settings is None:
+            if self.nudge_store is None:
+                return
+            settings = self.nudge_store.get(channel_id)
+        if settings is None:
             return
-        self.nudge_store.apply_to_coordinator(channel_id, self)
+
+        apply_settings_to_coordinator(settings, self)
+        if global_proactive_enabled is None:
+            global_proactive_enabled = self._global_proactive_enabled
         if global_proactive_enabled is False:
             self.proactive_enabled = False
 
@@ -237,8 +256,18 @@ class RPGroupCoordinator:
             self._last_user_message[channel_id] = message
 
     def start_proactive(self) -> None:
-        """Jalankan loop inisiatif bila diaktifkan (idempoten)."""
-        if not self.proactive_enabled or len(self._bots) < 1:
+        """Jalankan loop inisiatif bila diaktifkan (idempoten).
+
+        Bila ada Nudge store, loop tetap dijalankan selama global .env tidak
+        memblokir. Gating per-channel dilakukan di ``maybe_proactive`` agar
+        channel yang semula off bisa dinyalakan lewat GUI tanpa restart.
+        """
+        if not self.enabled or len(self._bots) < 1:
+            return
+        if self.nudge_store is None:
+            if not self.proactive_enabled:
+                return
+        elif self._global_proactive_enabled is False:
             return
         if self._proactive_task is not None and not self._proactive_task.done():
             return
@@ -323,6 +352,37 @@ class RPGroupCoordinator:
         active_ids = set(self._scene_active_char_ids(channel_id))
         return [bot for bot in ready if bot.char_id in active_ids]
 
+    def _settings_for_channel(self, channel_id: Any) -> Optional[NudgeSettings]:
+        """Snapshot pengaturan Nudge channel, atau None bila tanpa store."""
+        if self.nudge_store is None:
+            return None
+        try:
+            return self.nudge_store.get(channel_id)
+        except Exception as exc:  # pragma: no cover - defensif terhadap store rusak
+            logger.warning("[NUDGE] Gagal membaca settings channel %s: %s", channel_id, exc)
+            return None
+
+    def _channel_proactive_enabled(self, channel_id: Any) -> bool:
+        """Cek gate Nudge efektif untuk satu channel (global AND per-channel)."""
+        if self._global_proactive_enabled is False:
+            return False
+        if self.nudge_store is None:
+            return bool(self.proactive_enabled)
+        settings = self._settings_for_channel(channel_id)
+        if settings is None:
+            return bool(self.proactive_enabled)
+        return bool(settings.enabled)
+
+    def _allowed_variants(self, settings: Optional[NudgeSettings]) -> tuple[str, ...]:
+        """Varian inisiatif yang diizinkan oleh toggle interaction behavior."""
+        variants = list(PROACTIVE_VARIANTS)
+        if settings is not None:
+            if not settings.allow_character_to_user and "text" in variants:
+                variants.remove("text")
+            if not settings.allow_solo_activity and "solo" in variants:
+                variants.remove("solo")
+        return tuple(variants) or ("invite",)
+
     async def maybe_proactive(self, now: Optional[float] = None) -> Optional[Any]:
         """Pilih satu karakter untuk memulai topik bila channel sudah sepi."""
         if not self.enabled or len(self._bots) < 1:
@@ -333,6 +393,16 @@ class RPGroupCoordinator:
         current = self._clock() if now is None else now
         channel_id = self._eligible_proactive_channel(current)
         if channel_id is None:
+            return None
+
+        settings = self._settings_for_channel(channel_id)
+        if settings is not None:
+            self.apply_nudge_settings(
+                channel_id,
+                settings,
+                global_proactive_enabled=self._global_proactive_enabled,
+            )
+        if not self.proactive_enabled:
             return None
 
         # Talkativeness probability gate: menentukan apakah inisiatif terjadi
@@ -351,8 +421,13 @@ class RPGroupCoordinator:
         self._last_proactive[channel_id] = current
         self._proactive_history.setdefault(channel_id, []).append(current)
 
+        scene_events_enabled = (
+            bool(settings.allow_random_scene_events)
+            if settings is not None
+            else self.scene_events_enabled
+        )
         # Roll event adegan acak bila diaktifkan.
-        if self.scene_events_enabled:
+        if scene_events_enabled:
             self.scene.maybe_random_event(
                 channel_id,
                 rng=self._rng,
@@ -370,11 +445,16 @@ class RPGroupCoordinator:
         ]
         scene_ctx = format_scene_context(self.scene.get(channel_id))
 
+        pair_every = (
+            (PROACTIVE_PAIR_EVERY if settings.allow_character_to_character else None)
+            if settings is not None
+            else self.pair_every
+        )
         use_pair = bool(
             len(ready) >= 2
-            and self.pair_every
+            and pair_every
             and (
-                self._proactive_round % self.pair_every == 0
+                self._proactive_round % pair_every == 0
                 or self._scene_has_pair(channel_id)
             )
         )
@@ -401,7 +481,8 @@ class RPGroupCoordinator:
             task.add_done_callback(self._tasks.discard)
             return pair_source
 
-        variant = PROACTIVE_VARIANTS[self._prompt_cursor % len(PROACTIVE_VARIANTS)]
+        variants = self._allowed_variants(settings)
+        variant = variants[self._prompt_cursor % len(variants)]
         self._prompt_cursor += 1
         task = asyncio.create_task(
             self._run_initiative(
@@ -416,6 +497,9 @@ class RPGroupCoordinator:
         self, target: Any, channel: Any, message: Any, variant: str = "invite",
         scene_ctx: str = "",
     ) -> None:
+        # Bila Nudge dimatikan setelah task dijadwalkan, jangan kirim inisiatif.
+        if not self._channel_proactive_enabled(self._channel_id(channel)):
+            return
         try:
             user_name, user_persona = load_user_persona(
                 DEFAULT_USER_NAME, DEFAULT_USER_PERSONA
@@ -438,6 +522,8 @@ class RPGroupCoordinator:
         scene_ctx: str = "",
     ) -> None:
         """Dua karakter berbincang satu sama lain tanpa pemicu user."""
+        if not self._channel_proactive_enabled(self._channel_id(channel)):
+            return
         try:
             user_name, user_persona = load_user_persona(
                 DEFAULT_USER_NAME, DEFAULT_USER_PERSONA

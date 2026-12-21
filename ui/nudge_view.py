@@ -147,11 +147,15 @@ class NudgeView(discord.ui.View):
         *,
         invoker_id: Optional[int] = None,
         timeout: float = 300.0,
+        coordinator: Any = None,
+        global_proactive_enabled: Optional[bool] = None,
     ) -> None:
         super().__init__(timeout=timeout)
         self.store = store
         self.channel_id = channel_id
         self.invoker_id = invoker_id
+        self.coordinator = coordinator
+        self.global_proactive_enabled = global_proactive_enabled
         self._busy = False
 
         settings = self.store.get(channel_id)
@@ -329,7 +333,51 @@ class NudgeView(discord.ui.View):
         return self.store.get(self.channel_id)
 
     def _save_settings(self, channel_id: Any, settings: NudgeSettings) -> None:
+        """Simpan ke store lalu terapkan langsung ke coordinator (tanpa restart)."""
         self.store.set(channel_id, settings)
+        self._apply_runtime(settings)
+
+    def _apply_runtime(self, settings: Optional[NudgeSettings] = None) -> None:
+        """Terapkan settings ke coordinator runtime; aman untuk fake/legacy object."""
+        coordinator = self.coordinator
+        if coordinator is None:
+            return
+        apply = getattr(coordinator, "apply_nudge_settings", None)
+        if not callable(apply):
+            return
+        try:
+            apply(
+                self.channel_id,
+                settings,
+                global_proactive_enabled=self.global_proactive_enabled,
+            )
+        except TypeError:
+            # Kompatibilitas dengan coordinator versi lama yang hanya menerima
+            # channel_id atau (channel_id, global_proactive_enabled).
+            try:
+                apply(self.channel_id)
+            except Exception as exc:  # pragma: no cover - defensif
+                logger.warning("[NUDGE] Gagal menerapkan settings: %s", exc)
+                return
+        except Exception as exc:  # pragma: no cover - defensif
+            logger.warning("[NUDGE] Gagal menerapkan settings: %s", exc)
+            return
+
+        # Pastikan loop proaktif hidup lagi bila Nudge dinyalakan setelah sempat
+        # tidak berjalan (mis. channel semula off). Idempoten.
+        start = getattr(coordinator, "start_proactive", None)
+        if (
+            callable(start)
+            and getattr(coordinator, "proactive_enabled", False)
+            and self.global_proactive_enabled is not False
+        ):
+            try:
+                start()
+            except RuntimeError:
+                # Tidak ada event loop berjalan (mis. dipanggil dari tes sinkron).
+                pass
+            except Exception as exc:  # pragma: no cover - defensif
+                logger.warning("[NUDGE] Gagal memulai proactive loop: %s", exc)
 
     # ── Select menu callback ──
 
@@ -367,6 +415,7 @@ class NudgeView(discord.ui.View):
             await interaction.response.send_modal(NudgeAdvancedModal(self))
         elif select == "reset":
             self.store.reset(self.channel_id)
+            self._apply_runtime(self.store.get(self.channel_id))
             await interaction.response.edit_message(
                 embed=self.build_embed(), view=self
             )
@@ -486,6 +535,7 @@ class NudgeView(discord.ui.View):
     async def _on_save(self, interaction: discord.Interaction) -> None:
         if not await self._begin(interaction):
             return
+        self._apply_runtime(self.store.get(self.channel_id))
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
         await interaction.followup.send(
             "✅ Konfigurasi Nudge diperbarui untuk channel ini.", ephemeral=True
