@@ -1345,6 +1345,24 @@ class CharacterBot(discord.Client):
         parsed = parse_command(message.content)
         if parsed is not None:
             cmd, cmd_arg = parsed
+            # Compute ref_msg for dynamic is_responder (pre-Phase A behavior)
+            ref_msg: discord.Message | None = None
+            if message.reference is not None:
+                resolved = getattr(message.reference, "resolved", None)
+                if resolved is None:
+                    cached = getattr(message.reference, "cached_message", None)
+                    if isinstance(cached, discord.Message):
+                        ref_msg = cached
+                    else:
+                        try:
+                            fetched = await message.channel.fetch_message(
+                                message.reference.message_id
+                            )
+                            if isinstance(fetched, discord.Message):
+                                ref_msg = fetched
+                        except Exception:
+                            pass
+            is_responder = self.is_responder(message, ref_msg)
             handled = await handle_feature_command(
                 bot=self,
                 message=message,
@@ -1353,7 +1371,7 @@ class CharacterBot(discord.Client):
                 user_name=user_name,
                 user_persona=user_persona,
                 is_targeted=False,
-                is_responder=False,
+                is_responder=is_responder,
             )
             if handled:
                 return
