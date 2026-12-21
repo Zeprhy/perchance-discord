@@ -559,3 +559,45 @@ async def test_maybe_proactive_talkativeness_tidak_bypass_cooldown(monkeypatch):
     assert await coordinator.maybe_proactive() is None
     assert len(seika.initiatives) == 1  # tidak bertambah
     await coordinator.close()
+
+
+def test_find_targets_prioritizes_mention_over_name():
+    """Saat ada mention Discord yang cocok karakter terdaftar, gunakan HANYA
+    mention tersebut, bukan semua nama yang muncul dalam teks."""
+    coordinator = RPGroupCoordinator(enabled=True, cooldown=0, max_targets=2)
+    yume = FakeBot("yume", "Yumenoki", 30)  # sumber, tidak disebut
+    rena = FakeBot("rena", "Rena", 10)
+    seika = FakeBot("seika", "Seika", 20)
+    coordinator.register(yume)
+    coordinator.register(rena)
+    coordinator.register(seika)
+    coordinator.bind_user(yume)
+    coordinator.bind_user(rena)
+    coordinator.bind_user(seika)
+
+    # Yume sebagai sumber. Text menyebut Rena lewat mention <@10> tapi juga
+    # mengandung nama "Seika". Hanya Rena yang harus menjadi target.
+    text = "<@10> hai, tolong bicara dengan Seika"
+
+    targets = coordinator._find_targets(yume, text, frozenset())
+
+    assert len(targets) == 1, f"expected 1 target (Rena via mention), got {len(targets)}: {[t.char_id for t in targets]}"
+    assert targets[0].char_id == "rena"
+
+
+def test_find_targets_falls_back_to_name_when_no_mention():
+    """Tanpa mention, nama karakter dalam teks masih digunakan sebagai target."""
+    coordinator = RPGroupCoordinator(enabled=True, cooldown=0, max_targets=2)
+    rena = FakeBot("rena", "Rena", 10)
+    seika = FakeBot("seika", "Seika", 20)
+    coordinator.register(rena)
+    coordinator.register(seika)
+    coordinator.bind_user(rena)
+    coordinator.bind_user(seika)
+
+    text = "Rena, tolong bicara dengan Seika"
+
+    targets = coordinator._find_targets(rena, text, frozenset())
+
+    char_ids = {t.char_id for t in targets}
+    assert char_ids == {"seika"}, f"expected only Seika (name match), got {char_ids}"

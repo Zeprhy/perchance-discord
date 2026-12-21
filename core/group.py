@@ -538,6 +538,7 @@ class RPGroupCoordinator:
             char_id = self._user_to_char.get(int(match.group(1)))
             if char_id and char_id not in mentioned_ids:
                 mentioned_ids.append(char_id)
+        has_mention = bool(mentioned_ids)
         for char_id in mentioned_ids:
             if char_id in visited or char_id == source_bot.char_id:
                 continue
@@ -545,17 +546,20 @@ class RPGroupCoordinator:
             if target is not None and target not in targets:
                 targets.append(target)
 
-        for char_id, target in self._bots.items():
-            if char_id == source_bot.char_id or char_id in visited:
-                continue
-            if target in targets:
-                continue
-            name = str(target.card.get("name") or "").strip()
-            if not name:
-                continue
-            pattern = rf"(?<!\w){re.escape(name)}(?!\w)"
-            if re.search(pattern, text, flags=re.IGNORECASE):
-                targets.append(target)
+        # Jika sudah ada mention yang cocok, jangan tambahkan target dari
+        # nama karakter dalam teks (hindari semua nama jadi target secara buta).
+        if not has_mention:
+            for char_id, target in self._bots.items():
+                if char_id == source_bot.char_id or char_id in visited:
+                    continue
+                if target in targets:
+                    continue
+                name = str(target.card.get("name") or "").strip()
+                if not name:
+                    continue
+                pattern = rf"(?<!\w){re.escape(name)}(?!\w)"
+                if re.search(pattern, text, flags=re.IGNORECASE):
+                    targets.append(target)
 
         return targets[: max(0, self.max_targets)]
 
