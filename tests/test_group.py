@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import core.group as group_module
 from core.group import RPGroupCoordinator
 from core.nudge_settings import NudgeSettings, NudgeSettingsStore
+from core.scene import SceneCoordinator
 
 
 class FakeAuthor:
@@ -365,6 +366,84 @@ async def test_proactive_percakapan_antar_karakter(monkeypatch):
     assert len(yume.received) == 1
     prompt = yume.received[0][1]
     assert "REAKSI KARAKTER LAIN" in prompt
+    await coordinator.close()
+
+
+async def test_maybe_proactive_sertakan_konteks_adegan_saat_solo(monkeypatch):
+    """Inisiatif solo harus menyertakan konteks adegan bila scene telah diatur."""
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    now = [1000.0]
+    coordinator = RPGroupCoordinator(
+        enabled=True,
+        proactive_enabled=True,
+        proactive_idle_seconds=60,
+        proactive_cooldown=0,
+        proactive_max_per_hour=10,
+        clock=lambda: now[0],
+        scene=SceneCoordinator(),
+        scene_events_enabled=False,
+    )
+    seika = _ReplyBot("seika", "Seika", 10)
+    coordinator.register(seika)
+    coordinator.bind_user(seika)
+    channel = FakeChannel([])
+    channel.guild = object()
+    message = FakeDiscordMessage(FakeAuthor(99, "Ayu"), "Halo", 1)
+    message.channel = channel
+    coordinator.note_activity(channel, message)
+    coordinator.set_scene(channel, location="Kafe", atmosphere="hujan")
+
+    now[0] += 61
+    assert await coordinator.maybe_proactive() is seika
+    await asyncio.sleep(0)
+    assert len(seika.initiatives) == 1
+    prompt = seika.initiatives[0][4]
+    assert "Kafe" in prompt
+    assert "hujan" in prompt
+    await coordinator.close()
+
+
+async def test_maybe_proactive_pasangan_prioritaskan_karakter_aktif_di_adegan(
+    monkeypatch,
+):
+    """Percakapan pasangan proaktif prioritas karakter yang aktif di adegan dan
+    menyertakan konteks adegan ke kedua belah pihak."""
+    monkeypatch.setattr(group_module, "load_user_persona", lambda *a, **k: ("Ayu", ""))
+    now = [1000.0]
+    coordinator = RPGroupCoordinator(
+        enabled=True,
+        proactive_enabled=True,
+        proactive_idle_seconds=60,
+        proactive_cooldown=0,
+        proactive_max_per_hour=10,
+        clock=lambda: now[0],
+        pair_every=1,
+        scene=SceneCoordinator(),
+        scene_events_enabled=False,
+    )
+    seika = _ReplyBot("seika", "Seika", 10)
+    yume = _ReplyBot("yume", "Yumenoki", 20)
+    coordinator.register(seika)
+    coordinator.register(yume)
+    coordinator.bind_user(seika)
+    coordinator.bind_user(yume)
+    channel = FakeChannel([])
+    channel.guild = object()
+    message = FakeDiscordMessage(FakeAuthor(99, "Ayu"), "Halo", 1)
+    message.channel = channel
+    coordinator.note_activity(channel, message)
+    coordinator.set_scene(channel, location="Kafe")
+    coordinator.note_active_character(channel, "seika")
+    coordinator.note_active_character(channel, "yume")
+
+    now[0] += 61
+    assert await coordinator.maybe_proactive() is seika
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert "PERCAKAPAN KARAKTER" in seika.initiatives[0][4]
+    assert "Kafe" in seika.initiatives[0][4]
+    assert len(yume.received) == 1
+    assert "Kafe" in yume.received[0][1]
     await coordinator.close()
 
 

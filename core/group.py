@@ -26,7 +26,7 @@ from core.config import (
     SCENE_EVENTS_ENABLED,
 )
 from core.prompts import load_user_persona
-from core.scene import SceneCoordinator, SceneEvent, SceneState
+from core.scene import SceneCoordinator, SceneEvent, SceneState, format_scene_context
 from core.nudge_settings import NudgeSettingsStore
 
 logger = logging.getLogger(__name__)
@@ -309,6 +309,20 @@ class RPGroupCoordinator:
         self._proactive_cursor += 1
         return bot
 
+    def _scene_active_char_ids(self, channel_id: Any) -> list[str]:
+        """ID karakter terdaftar yang tercatat sebagai aktif dalam adegan channel."""
+        scene = self.scene.get(channel_id)
+        return [c for c in scene.active_characters if c in self._bots]
+
+    def _scene_has_pair(self, channel_id: Any) -> bool:
+        """True bila adegan channel mencakup >= 2 karakter terdaftar yang aktif."""
+        return len(self._scene_active_char_ids(channel_id)) >= 2
+
+    def _scene_active_bots(self, channel_id: Any, ready: list[Any]) -> list[Any]:
+        """Bot siap yang aktif dalam adegan, urutan menurut ready (terurut char_id)."""
+        active_ids = set(self._scene_active_char_ids(channel_id))
+        return [bot for bot in ready if bot.char_id in active_ids]
+
     async def maybe_proactive(self, now: Optional[float] = None) -> Optional[Any]:
         """Pilih satu karakter untuk memulai topik bila channel sudah sepi."""
         if not self.enabled or len(self._bots) < 1:
@@ -346,46 +360,69 @@ class RPGroupCoordinator:
                 enabled=True,
             )
 
-        # Tentukan jenis inisiatif: percakapan pasangan atau varian solo.
+        # Tentukan jenis inisiatif: percakapan pasangan atau varian solo,
+        # disinkronkan dengan konteks adegan aktif di channel.
         self._proactive_round += 1
         ready = [
             self._bots[char_id]
             for char_id in sorted(self._bots)
             if getattr(self._bots[char_id], "user", None) is not None
         ]
-        if (
+        scene_ctx = format_scene_context(self.scene.get(channel_id))
+
+        use_pair = bool(
             len(ready) >= 2
             and self.pair_every
-            and self._proactive_round % self.pair_every == 0
-        ):
-            # ``target`` sudah diputar oleh _pick_proactive_bot; jadi sumber
-            # percakapan adalah target, pasangannya adalah bot lain.
-            source = target
-            others = [bot for bot in ready if bot is not source]
-            if others:
-                task = asyncio.create_task(
-                    self._run_pair_conversation(source, others[0], channel, message)
+            and (
+                self._proactive_round % self.pair_every == 0
+                or self._scene_has_pair(channel_id)
+            )
+        )
+
+        pair_source = target
+        pair_target = None
+        if use_pair:
+            scene_active = self._scene_active_bots(channel_id, ready)
+            if len(scene_active) >= 2:
+                # Prioritaskan pasangan yang aktif bersama dalam adegan ini.
+                pair_source = scene_active[0]
+                pair_target = scene_active[1]
+            else:
+                others = [bot for bot in ready if bot is not pair_source]
+                pair_target = others[0] if others else None
+
+        if use_pair and pair_target is not None:
+            task = asyncio.create_task(
+                self._run_pair_conversation(
+                    pair_source, pair_target, channel, message, scene_ctx=scene_ctx
                 )
-                self._tasks.add(task)
-                task.add_done_callback(self._tasks.discard)
-                return source
+            )
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+            return pair_source
+
         variant = PROACTIVE_VARIANTS[self._prompt_cursor % len(PROACTIVE_VARIANTS)]
         self._prompt_cursor += 1
         task = asyncio.create_task(
-            self._run_initiative(target, channel, message, variant=variant)
+            self._run_initiative(
+                target, channel, message, variant=variant, scene_ctx=scene_ctx
+            )
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return target
 
     async def _run_initiative(
-        self, target: Any, channel: Any, message: Any, variant: str = "invite"
+        self, target: Any, channel: Any, message: Any, variant: str = "invite",
+        scene_ctx: str = "",
     ) -> None:
         try:
             user_name, user_persona = load_user_persona(
                 DEFAULT_USER_NAME, DEFAULT_USER_PERSONA
             )
             prompt = self._initiative_prompt(variant, target)
+            if scene_ctx:
+                prompt = f"{prompt}\n\n{scene_ctx}"
             await target.generate_initiative(
                 channel, message, user_name, user_persona, prompt
             )
@@ -397,7 +434,8 @@ class RPGroupCoordinator:
             )
 
     async def _run_pair_conversation(
-        self, source: Any, target: Any, channel: Any, message: Any
+        self, source: Any, target: Any, channel: Any, message: Any,
+        scene_ctx: str = "",
     ) -> None:
         """Dua karakter berbincang satu sama lain tanpa pemicu user."""
         try:
@@ -409,6 +447,8 @@ class RPGroupCoordinator:
             pair_prompt = PROACTIVE_PAIR_PROMPT.format(
                 name=source_name, target=target_name, user=user_name
             )
+            if scene_ctx:
+                pair_prompt = f"{pair_prompt}\n\n{scene_ctx}"
             reply = await source.generate_initiative(
                 channel, message, user_name, user_persona, pair_prompt
             )
@@ -427,6 +467,8 @@ class RPGroupCoordinator:
                 f'"{reply}". Tanggapi secara natural dan singkat sebagai {target_name}, '
                 "selaraskan dengan adegan terkini. Jangan menulis dialog/aksi untuk karakter lain.]"
             )
+            if scene_ctx:
+                reaction_prompt = f"{reaction_prompt}\n\n{scene_ctx}"
             await target.kirim_dan_balas(
                 sent,
                 reaction_prompt,
