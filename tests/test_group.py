@@ -638,6 +638,7 @@ async def test_maybe_proactive_aplikasikan_nudge_override_idle_seconds(monkeypat
         proactive_cooldown=0.0,
         proactive_max_per_hour=10,
         clock=lambda: now[0],
+        rng=_FixedRng(0.0),  # selalu lolos roll probabilitas (deterministik)
         nudge_store=store,
     )
     seika = FakeBot("seika", "Seika", 10)
