@@ -277,6 +277,9 @@ class BotMonitorGUI:
         self.nudge_store = NudgeSettingsStore(HISTORY_DIR / "nudge_settings.json")
         self.nudge_channel_var = tk.StringVar(value="")
         self.nudge_status_var = tk.StringVar(value="")
+        self.nudge_save_var = tk.StringVar(value="")
+        self.nudge_save_label: Optional[tk.Label] = None
+        self._nudge_save_job: Optional[str] = None
         self.nudge_widgets: dict[str, Any] = {}
 
         self.page_host = tk.Frame(root, bg=PALETTE["bg"])
@@ -1183,6 +1186,18 @@ class BotMonitorGUI:
         )
         self.nudge_status_label.pack(fill=tk.X, pady=(8, 0))
 
+        # Status hasil penyimpanan Nudge (terpisah dari indikator status live).
+        self.nudge_save_label = tk.Label(
+            action_section,
+            textvariable=self.nudge_save_var,
+            bg=PALETTE["surface"],
+            fg=PALETTE["success"],
+            font=(FONT_FAMILY, 9),
+            anchor="w",
+            justify="left",
+        )
+        self.nudge_save_label.pack(fill=tk.X, pady=(4, 0))
+
         # Dynamic wraplength untuk status nudge agar tidak terpotong saat resize.
         def _sync_nudge_status_wraplength(_event=None) -> None:
             width = inner.winfo_width()
@@ -1203,6 +1218,40 @@ class BotMonitorGUI:
         if self.nudge_status_label is not None:
             self.nudge_status_label.config(fg=color)
 
+    def _set_nudge_save_status(
+        self, msg: str, color_name: str = "success", clear_ms: int = 8000
+    ) -> None:
+        """Tampilkan status hasil SIMPAN Nudge (terpisah dari indikator live).
+
+        Pesan menyebutkan secara terpisah status penyimpanan (terverifikasi di
+        disk) dan status runtime (belum/masih akan diterapkan). Tidak pernah
+        mengklaim "sudah diterapkan" bila penerapan runtime belum terjadi.
+        """
+        if self._nudge_save_job is not None:
+            try:
+                self.root.after_cancel(self._nudge_save_job)
+            except Exception:
+                pass
+            self._nudge_save_job = None
+        self.nudge_save_var.set(msg)
+        color = {
+            "success": PALETTE["success"],
+            "warning": PALETTE["warning"],
+            "danger": PALETTE["danger"],
+            "muted": PALETTE["muted"],
+        }.get(color_name, PALETTE["muted"])
+        if self.nudge_save_label is not None:
+            self.nudge_save_label.config(fg=color)
+        if clear_ms > 0 and not self._closing:
+            self._nudge_save_job = self.root.after(
+                clear_ms, self._clear_nudge_save_status
+            )
+
+    def _clear_nudge_save_status(self) -> None:
+        self._nudge_save_job = None
+        if not self._closing:
+            self.nudge_save_var.set("")
+
     def _current_channel_id(self) -> Optional[int]:
         text = (self.nudge_channel_var.get() or "").strip()
         if not text:
@@ -1219,6 +1268,9 @@ class BotMonitorGUI:
                 "Masukkan Channel ID yang valid (angka).", "warning"
             )
             return
+        # Baca ulang dari disk: nilai yang tampil harus berasal dari konfigurasi
+        # tersimpan (bukan state GUI yang mungkin sudah usang).
+        self.nudge_store.reload()
         settings = self.nudge_store.get(channel_id)
         self.nudge_talkativeness_var.set(settings.talkativeness)
         if (
@@ -1352,12 +1404,35 @@ class BotMonitorGUI:
             return
         settings = self.nudge_store.get(channel_id)
         settings.enabled = not settings.enabled
-        self.nudge_store.set(channel_id, settings)
-        self._set_nudge_status(
-            f"Nudge {'diaktifkan' if settings.enabled else 'dinonaktifkan'} untuk channel {channel_id}.",
+        if not self.nudge_store.set(channel_id, settings):
+            # Simpan gagal: jangan klaim berhasil; kembalikan tampilan ke disk.
+            self.nudge_store.reload()
+            self._load_nudge_settings()
+            msg = (
+                f"✗ Gagal menyimpan Nudge channel {channel_id}. "
+                "Perubahan TIDAK tersimpan dan tidak diterapkan."
+            )
+            self._set_nudge_status(msg, "danger")
+            self._set_nudge_save_status(msg, "danger")
+            return
+        # Verifikasi: baca ulang dari disk; jangan klaim berhasil hanya karena
+        # fungsi save dipanggil.
+        self.nudge_store.reload()
+        if self.nudge_store.get(channel_id).enabled != settings.enabled:
+            msg = (
+                f"✗ Verifikasi gagal: Nudge channel {channel_id} di disk tidak "
+                "berubah sesuai permintaan."
+            )
+            self._set_nudge_status(msg, "danger")
+            self._set_nudge_save_status(msg, "danger")
+            return
+        self._refresh_nudge_status_indicator(channel_id)
+        self._set_nudge_save_status(
+            f"✓ Nudge {'diaktifkan' if settings.enabled else 'dinonaktifkan'} untuk "
+            f"channel {channel_id} (terverifikasi di disk). Runtime: akan diterapkan "
+            f"otomatis tanpa restart pada siklus pengecekan berikutnya (belum segera).",
             "success",
         )
-        self._refresh_nudge_status_indicator(channel_id)
 
     def _save_nudge_settings(self) -> None:
         channel_id = self._current_channel_id()
@@ -1418,12 +1493,37 @@ class BotMonitorGUI:
             return
         saved = self.nudge_store.set(channel_id, settings)
         if not saved:
-            self._set_nudge_status(
-                "Gagal menyimpan pengaturan Nudge. Coba lagi nanti.", "danger"
+            # Simpan gagal: jangan klaim berhasil; muat ulang dari disk.
+            self.nudge_store.reload()
+            self._load_nudge_settings()
+            msg = (
+                f"✗ Gagal menyimpan pengaturan Nudge channel {channel_id}. "
+                "Perubahan TIDAK tersimpan dan tidak diterapkan."
             )
+            self._set_nudge_status(msg, "danger")
+            self._set_nudge_save_status(msg, "danger")
             return
+        # Verifikasi: baca ulang dari disk dan bandingkan dengan yang diminta.
+        # Jangan klaim berhasil hanya karena fungsi save dipanggil.
+        self.nudge_store.reload()
+        persisted = self.nudge_store.get(channel_id)
+        if persisted.as_dict() != settings.as_dict():
+            msg = (
+                f"✗ Verifikasi gagal channel {channel_id}: isi di disk berbeda "
+                "dari yang diminta. Perubahan tidak dipastikan tersimpan."
+            )
+            self._set_nudge_status(msg, "danger")
+            self._set_nudge_save_status(msg, "danger")
+            return
+        self._refresh_nudge_status_indicator(channel_id)
         self._set_nudge_status(
-            f"Pengaturan Nudge channel {channel_id} tersimpan.", "success"
+            f"✓ Pengaturan Nudge channel {channel_id} tersimpan & terverifikasi di disk.",
+            "success",
+        )
+        self._set_nudge_save_status(
+            f"Runtime: akan diterapkan otomatis tanpa restart pada siklus pengecekan "
+            f"berikutnya (belum segera).",
+            "success",
         )
         self._nudge_dirty = False
         self._refresh_roleplay_dirty_label()
@@ -1435,7 +1535,17 @@ class BotMonitorGUI:
                 "Masukkan Channel ID yang valid (angka).", "warning"
             )
             return
-        self.nudge_store.reset(channel_id)
+        reset_ok = self.nudge_store.reset(channel_id)
+        if not reset_ok:
+            self.nudge_store.reload()
+            self._load_nudge_settings()
+            msg = (
+                f"✗ Gagal mereset Nudge channel {channel_id} ke default .env. "
+                "Perubahan TIDAK diterapkan."
+            )
+            self._set_nudge_status(msg, "danger")
+            self._set_nudge_save_status(msg, "danger")
+            return
         settings = self.nudge_store.get(channel_id)
         self.nudge_talkativeness_var.set(settings.talkativeness)
         self.nudge_talkativeness_custom_var.set("")
@@ -1450,6 +1560,11 @@ class BotMonitorGUI:
             "min_scene_event_interval"
         ].set(str(settings.min_scene_event_interval))
         self._set_nudge_status(f"Channel {channel_id} kembali ke default .env.", "muted")
+        self._set_nudge_save_status(
+            f"✓ Override Nudge channel {channel_id} dihapus & terverifikasi di disk "
+            "(kembali ke .env). Runtime: akan diterapkan otomatis tanpa restart.",
+            "success",
+        )
         self._refresh_nudge_status_indicator(channel_id)
         self._refresh_nudge_override_indicator(channel_id)
         self._nudge_dirty = False
@@ -1582,25 +1697,43 @@ class BotMonitorGUI:
             self.roleplay_status_var.set("")
 
     def save_roleplay_settings(self) -> None:
+        selected = self.dialogue_length_var.get()
         try:
-            value = set_dialogue_length(self.dialogue_length_var.get())
+            saved = set_dialogue_length(selected)
         except Exception as exc:
-            self.roleplay_status_var.set(f"Gagal menyimpan pengaturan: {exc}")
+            self.roleplay_status_var.set(f"✗ Gagal menyimpan panjang dialog: {exc}")
             return
-        self.dialogue_length_var.set(value)
+        # Verifikasi: baca ulang dari disk; jangan klaim berhasil hanya karena
+        # fungsi save dipanggil.
+        try:
+            persisted = get_dialogue_length()
+        except Exception as exc:
+            self.roleplay_status_var.set(
+                f"✗ Gagal memverifikasi penyimpanan panjang dialog: {exc}"
+            )
+            return
+        if persisted != saved:
+            self.roleplay_status_var.set(
+                f"✗ Verifikasi gagal: di disk '{persisted}', bukan '{selected}'. "
+                "Perubahan tidak dipastikan tersimpan."
+            )
+            return
+        self.dialogue_length_var.set(saved)
         self._refresh_length_chips()
         self._dialog_dirty = False
         self._refresh_roleplay_dirty_label()
-        label = DIALOGUE_LENGTH_LABELS.get(value, value).lower()
+        label = DIALOGUE_LENGTH_LABELS.get(saved, saved).lower()
         self.roleplay_status_var.set(
-            f"✓ Tersimpan. Dialog {label} dipakai pada balasan RP berikutnya."
+            f"✓ Panjang dialog '{label}' TERSIMPAN & terverifikasi di disk. "
+            f"Runtime: akan memakai nilai ini pada balasan berikutnya "
+            f"(tanpa restart; belum segera)."
         )
         if self._roleplay_status_job is not None:
             try:
                 self.root.after_cancel(self._roleplay_status_job)
             except Exception:
                 pass
-        self._roleplay_status_job = self.root.after(4000, self._clear_roleplay_status)
+        self._roleplay_status_job = self.root.after(6000, self._clear_roleplay_status)
 
     # ------------------------------------------------------------------ startup
 

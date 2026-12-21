@@ -580,3 +580,122 @@ def test_nudge_settings_persist_across_gui_restart(monkeypatch, tmp_path):
     assert gui2.nudge_talkativeness_var.get() == "very_talkative"
     assert gui2.nudge_adv_vars["idle_seconds"].get() == "120.0"
     root2.destroy()
+
+
+def _make_gui_with_tmp_settings(monkeypatch, tmp_path):
+    """GUI dengan HISTORY_DIR dan runtime_settings.json keduanya di tmp_path."""
+    import core.runtime_settings as rs
+
+    monkeypatch.setattr(monitor, "HISTORY_DIR", tmp_path)
+    # save/load dialog length memakai runtime_settings.SETTINGS_PATH (bukan
+    # monitor.HISTORY_DIR), arahkan juga ke tmp supaya test tidak menulis ke
+    # file penyimpanan riil.
+    monkeypatch.setattr(rs, "SETTINGS_PATH", tmp_path / "runtime_settings.json")
+    root = tk.Tk()
+    root.withdraw()
+    gui = monitor.BotMonitorGUI(root)
+    return root, gui, rs
+
+
+def test_dialogue_length_save_verifies_disk_and_reload_uses_short(monkeypatch, tmp_path):
+    root, gui, rs = _make_gui_with_tmp_settings(monkeypatch, tmp_path)
+    try:
+        gui.dialogue_length_var.set("short")
+        gui.save_roleplay_settings()
+        status = gui.roleplay_status_var.get()
+        # Status menyatakan tersimpan & terverifikasi di disk, dan runtime BELUM
+        # diklaim sudah diterapkan (hanya "akan dipakai pada balasan berikutnya").
+        assert "TERSIMPAN" in status.upper()
+        assert "terverifikasi" in status.lower()
+        assert "belum segera" in status.lower()
+        # Nilai benar-benar ada di disk dan terbaca ulang.
+        assert rs.get_dialogue_length() == "short"
+        assert "PENDEK" in rs.dialogue_length_instruction()
+        # Reload halaman memunculkan nilai dari disk (bukan state GUI lama).
+        gui.show_roleplay_page()
+        assert gui.dialogue_length_var.get() == "short"
+    finally:
+        root.destroy()
+
+
+def test_dialogue_length_save_failure_shows_error_no_false_success(
+    monkeypatch, tmp_path
+):
+    root, gui, rs = _make_gui_with_tmp_settings(monkeypatch, tmp_path)
+    try:
+        # Default medium (file belum ada) -> pastikan baseline bukan short.
+        assert rs.get_dialogue_length() == "medium"
+        monkeypatch.setattr(
+            "os.replace",
+            lambda *a, **k: (_ for _ in ()).throw(OSError("denied")),
+        )
+        gui.dialogue_length_var.set("short")
+        gui.save_roleplay_settings()
+        status = gui.roleplay_status_var.get()
+        assert "gagal" in status.lower()
+        # Tidak boleh ada notifikasi sukses.
+        assert "TERSIMPAN" not in status.upper()
+        assert rs.get_dialogue_length() == "medium"
+    finally:
+        root.destroy()
+
+
+def test_nudge_save_verifies_disk_and_other_channel_untouched(monkeypatch, tmp_path):
+    root, gui, _ = _make_gui_with_tmp_settings(monkeypatch, tmp_path)
+    try:
+        gui.nudge_channel_var.set("111")
+        # Default enabled True -> toggle menjadi OFF.
+        gui._toggle_nudge_enabled()
+        assert "NONAKTIF" in gui.nudge_active_indicator.cget("text")
+        save_status = gui.nudge_save_var.get().lower()
+        assert "terverifikasi" in save_status
+        assert "belum segera" in save_status  # runtime belum diklaim diterapkan
+        # Channel lain tidak ikut berubah.
+        assert gui.nudge_store.get(222).enabled is True
+        # Reload dari disk: channel 111 tetap OFF, 222 tetap default ON.
+        gui.nudge_store.reload()
+        assert gui.nudge_store.get(111).enabled is False
+        assert gui.nudge_store.get(222).enabled is True
+    finally:
+        root.destroy()
+
+
+def test_dialogue_length_change_applies_to_next_prompt_without_restart(
+    monkeypatch, tmp_path
+):
+    root, gui, rs = _make_gui_with_tmp_settings(monkeypatch, tmp_path)
+    try:
+        # Simpan Pendek -> instruksi berikutnya memakai PENDEK.
+        gui.dialogue_length_var.set("short")
+        gui.save_roleplay_settings()
+        assert "PENDEK" in rs.dialogue_length_instruction()
+        # Tanpa restart, ubah ke Panjang dan simpan -> instruksi berikutnya PANJANG.
+        gui.dialogue_length_var.set("long")
+        gui.save_roleplay_settings()
+        assert "PANJANG" in rs.dialogue_length_instruction()
+        assert rs.get_dialogue_length() == "long"
+        # Reload halaman dari disk juga menunjukkan Panjang.
+        gui.show_roleplay_page()
+        assert gui.dialogue_length_var.get() == "long"
+        assert "PANJANG" in rs.dialogue_length_instruction()
+    finally:
+        root.destroy()
+
+
+def test_nudge_toggle_failure_shows_danger_no_false_success(monkeypatch, tmp_path):
+    root, gui, _ = _make_gui_with_tmp_settings(monkeypatch, tmp_path)
+    try:
+        gui.nudge_channel_var.set("111")
+        assert gui.nudge_store.get(111).enabled is True
+        monkeypatch.setattr(gui.nudge_store, "set", lambda cid, settings: False)
+        gui._toggle_nudge_enabled()
+        combined = (
+            gui.nudge_status_var.get() + " " + gui.nudge_save_var.get()
+        ).lower()
+        assert "gagal" in combined
+        # Pesan sukses ("tersimpan & terverifikasi") TIDAK boleh muncul.
+        assert "terverifikasi" not in combined
+        # Nilai tidak berubah (tidak ada unsaved leak).
+        assert gui.nudge_store.get(111).enabled is True
+    finally:
+        root.destroy()

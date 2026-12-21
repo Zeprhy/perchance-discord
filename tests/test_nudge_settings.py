@@ -102,3 +102,51 @@ def test_nudge_store_reset_returns_save_status(monkeypatch, tmp_path):
     )
     result = store.reset(12345)
     assert result is False
+
+
+def test_store_picks_up_other_process_write_without_restart(tmp_path):
+    """Tulis dari proses lain (GUI) harus terlihat oleh store yang sama tanpa restart."""
+    path = tmp_path / "nudge_settings.json"
+    gui_store = NudgeSettingsStore(state_path=path)
+    bot_store = NudgeSettingsStore(state_path=path)
+
+    assert bot_store.get(42).enabled is True  # default
+
+    gui_store.set(42, NudgeSettings(enabled=False))
+
+    # Bot (store instance berbeda) membaca ulang dari disk otomatis.
+    assert bot_store.get(42).enabled is False
+    # Channel lain tidak ikut berubah.
+    assert bot_store.get(43).enabled is True
+
+
+def test_failed_set_does_not_leak_unsaved_value(tmp_path, monkeypatch):
+    path = tmp_path / "nudge_settings.json"
+    store = NudgeSettingsStore(state_path=path)
+    monkeypatch.setattr(
+        "os.replace", lambda *a, **k: (_ for _ in ()).throw(OSError("denied"))
+    )
+    result = store.set(77, NudgeSettings(enabled=False))
+    assert result is False
+    # Nilai yang belum tersimpan tidak boleh muncul dari get().
+    assert store.get(77).enabled is True
+
+
+def test_coordinator_applies_nudge_off_without_restart(tmp_path):
+    from core.group import RPGroupCoordinator
+
+    path = tmp_path / "nudge_settings.json"
+    gui_store = NudgeSettingsStore(state_path=path)
+    coord = RPGroupCoordinator(
+        enabled=True, nudge_store=NudgeSettingsStore(state_path=path)
+    )
+
+    assert coord._channel_proactive_enabled(42) is True
+
+    # Proses GUI menulis OFF untuk channel 42 (file disk).
+    gui_store.set(42, NudgeSettings(enabled=False))
+
+    # Coordinator yang sama (tanpa restart) harus langsung hormati OFF.
+    assert coord._channel_proactive_enabled(42) is False
+    coord.apply_nudge_settings(42)
+    assert coord.proactive_enabled is False

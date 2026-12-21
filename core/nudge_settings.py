@@ -135,18 +135,48 @@ class NudgeSettingsStore:
     def __init__(self, state_path: Optional[Path] = None) -> None:
         self._store = StateStore(state_path) if state_path is not None else None
         self._overrides: dict[str, NudgeSettings] = {}
+        self._sig: Optional[tuple[int, int]] = None
         self._load()
 
-    def _load(self) -> None:
+    def _file_sig(self) -> Optional[tuple[int, int]]:
+        """Signature (mtime_ns, size) file penyimpanan, atau None bila tak ada."""
         if self._store is None:
+            return None
+        try:
+            stat = self._store.path.stat()
+        except OSError:
+            return None
+        return (stat.st_mtime_ns, stat.st_size)
+
+    def _reload_from_disk(self) -> None:
+        """Muat ulang seluruh override dari disk (sumber kebenaran)."""
+        self._overrides = {}
+        if self._store is None:
+            self._sig = None
             return
         data = self._store.load()
         raw_channels = data.get("channels")
-        if not isinstance(raw_channels, dict):
+        if isinstance(raw_channels, dict):
+            for key, raw in raw_channels.items():
+                if isinstance(raw, dict):
+                    self._overrides[str(key)] = NudgeSettings.from_dict(raw)
+        self._sig = self._file_sig()
+
+    def _load(self) -> None:
+        """Muat ulang dari disk (force)."""
+        self._reload_from_disk()
+
+    def reload(self) -> None:
+        """Publik: paksa baca ulang dari disk (mis. setelah proses lain menulis)."""
+        self._reload_from_disk()
+
+    def _refresh_if_changed(self) -> None:
+        """Muat ulang dari disk bila isi file berubah (mis. tulis dari GUI/proses lain)."""
+        if self._store is None:
             return
-        for key, raw in raw_channels.items():
-            if isinstance(raw, dict):
-                self._overrides[str(key)] = NudgeSettings.from_dict(raw)
+        sig = self._file_sig()
+        if sig != self._sig:
+            self._reload_from_disk()
 
     def _save(self) -> bool:
         if self._store is None:
@@ -185,6 +215,7 @@ class NudgeSettingsStore:
         )
 
     def get(self, channel_id: Any) -> NudgeSettings:
+        self._refresh_if_changed()
         key = self._key(channel_id)
         override = self._overrides.get(key)
         if override is not None:
@@ -194,12 +225,22 @@ class NudgeSettingsStore:
     def set(self, channel_id: Any, settings: NudgeSettings) -> bool:
         key = self._key(channel_id)
         self._overrides[key] = settings
-        return self._save()
+        if self._save():
+            self._sig = self._file_sig()
+            return True
+        # Simpan gagal: muat ulang dari disk segera sehingga nilai yang belum
+        # tersimpan tidak ada di memori (tidak boleh bocor lewat get()).
+        self._reload_from_disk()
+        return False
 
     def reset(self, channel_id: Any) -> bool:
         key = self._key(channel_id)
         self._overrides.pop(key, None)
-        return self._save()
+        if self._save():
+            self._sig = self._file_sig()
+            return True
+        self._reload_from_disk()
+        return False
 
     def effective_enabled(
         self, channel_id: Any, global_proactive_enabled: Optional[bool] = None
