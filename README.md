@@ -257,6 +257,52 @@ channel sejak giliran terakhirnya. Bila balasan menyebut nama karakter lain (ata
 `@mention`), karakter tersebut dijadwalkan merespons dengan batas kedalaman, cooldown, dan
 maksimal target di atas agar percakapan tidak berputar tanpa henti.
 
+## Trigger Text Routing (Priority 5)
+
+Trigger per karakter dari `behaviour/Trigger.txt` dapat mempengaruhi routing reaktif sebagai
+prioritas kelima (sesudah direct address, sebelum *None*).
+
+**Urutan prioritas routing:**
+1. Discord mention (`<@!id>`)
+2. Reply-to pesan bot lain
+3. DM channel → receiving_bot
+4. Direct address (nama di awal teks)
+5. **Hybrid text trigger** — klasifikasi *invocation* vs *topic* (Priority 5)
+6. *None* (tidak ada addressee)
+
+**Klasifikasi *Invocation* (mendorong routing ke karakter):**
+- Sapaan/peri starting: `halo`, `hai`, `hey` di awal atau sebelum trigger
+- *Vocative*: `mbak X`, `kak X`, `mas X` sebelum trigger
+- Suffix hormat setelah trigger: `X-san`, `X-sama`, `X-kun`, `X-chan`
+- Trigger itu sendiri bentuk vocative (mis. `mbak rena`) → invocation
+
+**Klasifikasi *Topic* (menghindari routing):**
+- Frasa *topic exclusion*: `menurutku`, `tentang`, `pendapat`, `dengan`, `kata`, `berkata`,
+  `bahwa`, `dengan`, `pendapat`, `pikiran`, `tadi`, `sudah`, `pernah`, `lalu`, `kemarin`,
+  `sebelumnya`, `suka`, `cinta`, `namanya`, `sebut`, `disebut`, `bilang`
+- Trigger berada di tengah tanpa konteks pemanggilan (hanya disebut sebagai topik/konteks)
+
+**Contoh kasus:**
+| Input | Hasil routing |
+|---|---|
+| `Halo Seika` | Seika (greeting + trigger) |
+| `Seika halo` | Seika (Priority 4) |
+| `Mbak Rena, bisa bantu?` | Rena (vocative) |
+| `Rena, apa pendapatmu tentang Seika?` | Rena (direct address Priority 4) |
+| `Menurutku Seika benar.` | *None* (topic exclusion) |
+| `Aku tadi berbicara dengan Rena.` | *None* (topic exclusion) |
+| `Aku suka pendapat Seika.` | *None* (topic exclusion) |
+| `Halo Rena dan Seika` | *None* (ambiguous) |
+| `Hai, Rena-san!` | Rena (honorific) |
+| `*` (global `halo semua, kumpul`) | Distributed ke semua karakter sebagai trigger, tetapi tidak otomatis memicu *group-call*; jika beberapa karakter cocok, hasil → *None* (ambiguous) |
+
+**Catatan global `*`:**
+Baris `* = halo semua, kumpul` di `Trigger.txt` menambahkan frasa tersebut ke trigger SETIAP karakter. Jika pesan cocok `halo semua` dan dua karakter terpicu, hasilnya *ambiguous* → *None* (tidak auto-fallback). *Global trigger ini bersifat distribusi, bukan orchestration grup.*
+
+**Prioritas tetap dipertahankan:**
+- Mention → reply → DM → direct address → trigger invocation → None
+- Direct address di awal teks (Priority 4) tetap menang sebelum trigger (Priority 5).
+
 Bila `GROUP_PROACTIVE_ENABLED=true`, bot mengecek channel yang sudah sepi dan memilih satu
 karakter (1+ karakter, termasuk satu karakter di DM) untuk memulai inisiatif lewat generate
 yang sama tanpa mengirim pesan user palsu ke histori. Varian inisiatif berotasi: ajak user
