@@ -47,12 +47,23 @@ class FakeChannel:
 
 
 class FakeBot:
-    def __init__(self, char_id, name, user_id):
+    def __init__(self, char_id, name, user_id, triggers=None):
         self.char_id = char_id
         self.card = {"name": name}
         self.user = SimpleNamespace(id=user_id)
         self.received = []
         self.initiatives = []
+        # Trigger names untuk Priority 5 matching (mirror CharacterBot.trigger_names)
+        self.trigger_names = list(triggers) if triggers is not None else []
+
+    def cocok_trigger_nama(self, teks: str) -> bool:
+        """Mirror of CharacterBot.cocok_trigger_nama for testing."""
+        teks = teks or ""
+        for name in self.trigger_names:
+            pola = rf"(?<!\w){re.escape(name)}(?!\w)"
+            if re.search(pola, teks, flags=re.IGNORECASE):
+                return True
+        return False
 
     async def kirim_dan_balas(self, message, prompt, user_name, user_persona, **kwargs):
         self.received.append((message, prompt, user_name, user_persona, kwargs))
@@ -72,8 +83,10 @@ def _make_msg(content, message_id=1, mentions=None, reference=None, is_dm=False,
 
 def _make_coordinator():
     coordinator = RPGroupCoordinator(enabled=True, cooldown=0)
-    rena = FakeBot("Rena", "Rena Oomiya", 10)
-    seika = FakeBot("Seika", "Yumenoki Seika", 20)
+    rena = FakeBot("Rena", "Rena Oomiya", 10,
+                   triggers=["rena", "mbak rena", "kak rena", "rena-san"])
+    seika = FakeBot("Seika", "Yumenoki Seika", 20,
+                    triggers=["seika", "mbak seika", "kak seika", "seika-san"])
     coordinator.register(rena)
     coordinator.register(seika)
     coordinator.bind_user(rena)
@@ -236,3 +249,160 @@ async def test_activity_tracking_once_per_message_id():
 
     # Aktivitas tidak boleh ditimpa oleh duplicate claim
     assert first_activity == second_activity
+
+
+# ==========================
+# Phase B: Hybrid Trigger Integration Tests
+# ==========================
+
+async def test_resolve_priority5_trigger_after_greeting():
+    # Halo Seika -> Seika (greeting sebelum trigger)
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Halo Seika')
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=rena)
+    assert result == 'Seika'
+
+async def test_resolve_priority5_trigger_direct_address_start():
+    # Seika halo -> Seika (Priority 4 menang)
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Seika halo')
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=rena)
+    assert result == 'Seika'
+
+async def test_resolve_priority5_vocative_mbak_rena():
+    # Mbak Rena, bisa bantu? -> Rena (vocative form)
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Mbak Rena, bisa bantu?')
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=seika)
+    assert result == 'Rena'
+
+async def test_resolve_priority5_direct_address_plus_topic():
+    # Rena, apa pendapatmu tentang Seika? -> Rena (Priority 4 menang)
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Rena, apa pendapatmu tentang Seika?')
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=seika)
+    assert result == 'Rena'
+
+async def test_resolve_priority5_topic_menurutku_seika():
+    # Menurutku Seika benar. -> None (topic exclusion)
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Menurutku Seika benar.')
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=rena)
+    assert result is None
+
+async def test_resolve_priority5_topic_berbicara_dengan_rena():
+    # Aku tadi berbicara dengan Rena. -> None (topic exclusion)
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Aku tadi berbicara dengan Rena.')
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=seika)
+    assert result is None
+
+async def test_resolve_priority5_topic_suka_pendapat_seika():
+    # Aku suka pendapat Seika. -> None (topic exclusion)
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Aku suka pendapat Seika.')
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=rena)
+    assert result is None
+
+async def test_resolve_priority5_ambiguous_halo_rena_dan_seika():
+    # Halo Rena dan Seika -> None (ambiguous: Rena invocation, Seika ambiguous)
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Halo Rena dan Seika')
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=seika)
+    assert result is None
+
+async def test_resolve_priority5_direct_address_seika_menurutmu_rena():
+    # Seika, menurutmu Rena bagaimana? -> Seika (Priority 4 menang)
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Seika, menurutmu Rena bagaimana?')
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=rena)
+    assert result == 'Seika'
+
+async def test_resolve_priority5_mention_beats_trigger():
+    # Mention Seika + text 'Halo Seika' -> Seika (Priority 1 menang)
+    coordinator, rena, seika = _make_coordinator()
+    coordinator._user_to_char[10] = 'Rena'
+    coordinator._user_to_char[20] = 'Seika'
+    msg = _make_msg('Halo Seika', mentions=[FakeMention(20, is_bot=True)])
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=rena)
+    assert result == 'Seika'
+
+async def test_resolve_priority5_reply_beats_trigger():
+    # Reply to Rena's message + 'Halo Seika' -> Rena (Priority 2 menang)
+    coordinator, rena, seika = _make_coordinator()
+    coordinator._user_to_char[10] = 'Rena'
+    ref_msg = FakeDiscordMessage(
+        author=FakeAuthor(10, 'Rena', is_bot=True),
+        content='Halo',
+        channel=FakeChannel(is_dm=False),
+    )
+    msg = FakeDiscordMessage(
+        author=FakeAuthor(999, 'User'),
+        content='Halo Seika',
+        reference=FakeReference(resolved=ref_msg),
+    )
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=seika)
+    assert result == 'Rena'
+
+async def test_resolve_priority5_dm_beats_trigger():
+    # DM + 'Halo Seika' -> receiving_bot (Priority 3 menang)
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Halo Seika', is_dm=True, channel_id=999)
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=rena)
+    assert result == 'Rena'
+
+async def test_resolve_priority5_global_trigger_ambiguous():
+    # Global trigger 'halo semua' untuk kedua karakter -> None
+    coordinator, rena, seika = _make_coordinator()
+    # Tambahkan global trigger 'halo semua'
+    rena.trigger_names.append('halo semua')
+    seika.trigger_names.append('halo semua')
+    msg = _make_msg('Halo semua, apa kabar?')
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=rena)
+    assert result is None
+
+async def test_resolve_priority5_trigger_collision_both_match():
+    # Kedua karakter punya trigger 'teman' -> 'Hai teman' -> None
+    coordinator, rena, seika = _make_coordinator()
+    rena.trigger_names.append('teman')
+    seika.trigger_names.append('teman')
+    msg = _make_msg('Hai teman')
+    result = coordinator.resolve_primary_addressee(msg, receiving_bot=seika)
+    assert result is None
+
+async def test_route_reactive_trigger_handoff():
+    # route_reactive harus menghantarkan ke bot yang cocok via trigger
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Halo Seika')
+    await coordinator.route_reactive(msg, receiving_bot=rena)
+    assert len(seika.received) == 1
+    assert len(rena.received) == 0
+
+async def test_route_reactive_vocative_mbak_rena():
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Mbak Rena, bisa bantu?')
+    await coordinator.route_reactive(msg, receiving_bot=seika)
+    assert len(rena.received) == 1
+    assert len(seika.received) == 0
+
+async def test_route_reactive_topic_exclusion_menurutku():
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Menurutku Seika benar.')
+    await coordinator.route_reactive(msg, receiving_bot=rena)
+    assert len(rena.received) == 0
+    assert len(seika.received) == 0
+
+async def test_route_reactive_ambiguous_blocking():
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Halo Rena dan Seika')
+    await coordinator.route_reactive(msg, receiving_bot=seika)
+    assert len(rena.received) == 0
+    assert len(seika.received) == 0
+
+async def test_route_reactive_honorific_suffix():
+    # Hai, Rena-san! -> Rena (honorific after trigger)
+    coordinator, rena, seika = _make_coordinator()
+    msg = _make_msg('Hai, Rena-san!')
+    await coordinator.route_reactive(msg, receiving_bot=seika)
+    assert len(rena.received) == 1
+    assert len(seika.received) == 0

@@ -117,6 +117,19 @@ class SharedDialogueEntry(Mapping[str, str]):
 class RPGroupCoordinator:
     """Koordinasi group RP lintas bot: konteks adegan + reaksi berantai terbatas."""
 
+    # Word lists untuk trigger invocation classification (Priority 5).
+    # Semua huruf kecil; digunakan di _classify_invocation.
+    _TRIGGER_TOPIC_WORDS = frozenset({
+        "menurutku", "menurutmu", "menurutnya", "menurut", "tentang",
+        "mengenai", "pendapat", "pikiran", "dengan", "kata", "berkata",
+        "bahwa", "tadi", "sudah", "pernah", "kemarin", "lalu", "suka",
+        "cinta", "namanya", "sebut", "disebut", "bilang",
+    })
+    _TRIGGER_GREETING_WORDS = frozenset({"halo", "hai", "hey"})
+    _TRIGGER_VOCATIVE_WORDS = frozenset({"mbak", "kak", "mas"})
+    _TRIGGER_VOCATIVE_PREFIXES = ("mbak ", "kak ", "mas ")
+    _TRIGGER_HONORIFIC_SUFFIXES = ("-san", "-sama", "-kun", "-chan")
+
     def __init__(
         self,
         *,
@@ -541,7 +554,8 @@ class RPGroupCoordinator:
         2. Reply-to pesan yang ditulis oleh CharacterBot -> char_id penulis.
         3. DM channel -> char_id receiving_bot.
         4. Nama karakter sebagai direct address di awal teks -> char_id karakter.
-        5. Tidak ada addressee yang jelas -> None.
+        5. Hybrid text trigger (anywhere in text, invocation classification) -> char_id karakter.
+        6. Tidak ada addressee yang jelas -> None.
         """
         # Priority 1: Discord mention tepat satu CharacterBot
         bot_mentions: list[str] = []
@@ -631,11 +645,105 @@ class RPGroupCoordinator:
                 )
                 return None  # ambiguous
 
-        # Priority 5: Tidak ada addressee yang jelas
+        # Priority 5: Hybrid text trigger (anywhere in text, with invocation classification).
+        # Konservatif: hanya hasil classification "invocation" yang valid.
+        # - 0 match atau semua match "topic"/"ambiguous" → None.
+        # - Lebih dari 1 bot ber-klasifikasi invocation → ambiguous → None (tidak auto-fallback).
+        # - 1 bot invocation tetapi ada bot lain klasifikasi "ambiguous" → None (bukti tidak cukup).
+        # - 1 bot invocation dan sisanya "topic" → return char_id.
+        # Direct address di awal teks (Priority 4) tetap menang sebelum Priority 5.
+        if text:
+            classification_per_bot: dict[str, str] = {}
+            for char_id, bot in self._bots.items():
+                cocok = getattr(bot, "cocok_trigger_nama", None)
+                if not callable(cocok) or not cocok(text):
+                    continue
+                best = "ambiguous"
+                for name in getattr(bot, "trigger_names", []) or []:
+                    pola = rf"(?<!\w){re.escape(name)}(?!\w)"
+                    for m in re.finditer(pola, text, flags=re.IGNORECASE):
+                        cls = self._classify_invocation(trigger_name=name, match=m, text=text)
+                        if cls == "invocation":
+                            best = "invocation"
+                            break  # invocation cukup; tidak perlu cek trigger lain milik bot ini
+                        if cls == "topic":
+                            best = "topic"  # topik: tetap lanjut cek trigger lain untuk invokasi
+                        # "ambiguous": biarkan best apa adanya
+                    if best == "invocation":
+                        break
+                classification_per_bot[char_id] = best
+
+            invocation_bots = [
+                cid for cid, cls in classification_per_bot.items() if cls == "invocation"
+            ]
+            ambiguous_bots = [
+                cid for cid, cls in classification_per_bot.items() if cls == "ambiguous"
+            ]
+
+            if len(invocation_bots) == 1 and not ambiguous_bots:
+                logger.debug(
+                    "[RESOLVER] priority=5 char_id=%s reason=trigger_invocation",
+                    invocation_bots[0],
+                )
+                return invocation_bots[0]
+
+            logger.debug(
+                "[RESOLVER] priority=none char_id=none reason=ambiguous_trigger",
+            )
+            return None  # ambiguous / tidak ada invokasi valid
+
+        # Priority 6: Tidak ada addressee yang jelas
         logger.debug(
             "[RESOLVER] priority=none char_id=none reason=no_addressee",
         )
         return None
+
+    def _classify_invocation(
+        self,
+        trigger_name: str,
+        match: re.Match[str],
+        text: str,
+    ) -> str:
+        """Klasifikasi satu match trigger: 'invocation', 'topic', atau 'ambiguous'.
+
+        Konservatif: pola topik (kata sebelum trigger) didahulukan dan tidak pernah
+        dianggap invocation meski berbentuk vocative/honorific. Posisi index 0 BUKAN
+        invokasi otomatis (direct address di awal teks adalah wewenang Priority 4).
+
+        Returns:
+            "invocation" - trigger adalah panggilan eksplisit ke karakter.
+            "topic" - trigger adalah penyebutan sebagai topik/konteks.
+            "ambiguous" - tidak cukup bukti untuk diidentifikasi sebagai invocation.
+        """
+        text_depan = text[: match.start()]
+        text_belakang_raw = text[match.end():]
+
+        # Kata terakhir sebelum trigger, dibersihkan tanda baca.
+        preceding_words = re.findall(r"[A-Za-z]+", text_depan)
+        preceding = preceding_words[-1].lower() if preceding_words else ""
+
+        # 1. Topic exclusion — sinyal terkuat, didahulukan.
+        if preceding in self._TRIGGER_TOPIC_WORDS:
+            return "topic"
+
+        # 2. Greeting tepat sebelum trigger → invocation.
+        if preceding in self._TRIGGER_GREETING_WORDS:
+            return "invocation"
+
+        # 3. Vocative tepat sebelum trigger → invocation.
+        if preceding in self._TRIGGER_VOCATIVE_WORDS:
+            return "invocation"
+
+        # 4. Trigger itu sendiri bentuk vocative (mis. "mbak rena") → invocation.
+        if trigger_name.lower().startswith(self._TRIGGER_VOCATIVE_PREFIXES):
+            return "invocation"
+
+        # 5. Honorific tepat setelah trigger (mis. trigger "rena" cocok pada "Rena-san").
+        if text_belakang_raw.lower().startswith(self._TRIGGER_HONORIFIC_SUFFIXES):
+            return "invocation"
+
+        # 6. Tidak cukup bukti → ambiguous. (Index 0 bukan otomatis invocation.)
+        return "ambiguous"
 
     async def claim_message(self, message_id: int) -> bool:
         """Claim atomic message ID untuk routing.

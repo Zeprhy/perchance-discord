@@ -112,7 +112,7 @@ async def handle_action_command(
         return True
 
     if not is_targeted:
-        if is_responder and not bot.is_any_character_triggered(message.content):
+        if is_responder and not bot.cocok_trigger_nama(message.content):
             contoh = f"{canonical} @nama cookies" if canonical == "!give" else f"{canonical} @nama"
             await message.reply(f"*Arahkan aksi ke karakter terlebih dahulu, contoh: `{contoh}`*")
         return True
